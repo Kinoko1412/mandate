@@ -18,6 +18,8 @@ pub enum Error {
     Tx(String),
     #[error("broadcast rejected: code={code} codespace={codespace} log={log}")]
     BroadcastRejected { code: u32, codespace: String, log: String },
+    #[error("ME ID record does not belong to the queried address (queried {queried}, record address {returned:?}); treat as no ME ID")]
+    DidAddressMismatch { queried: String, returned: String },
     #[error("timed out waiting for tx {0}")]
     Timeout(String),
 }

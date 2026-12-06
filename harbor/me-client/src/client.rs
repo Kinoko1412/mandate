@@ -61,7 +61,7 @@ impl MeClient {
     /// ME ID of a main account.
     pub async fn get_did(&self, address: &str) -> Result<DidLookup> {
         check_address(address, &self.config.account_prefix)?;
-        self.lookup_did(format!("/metaearth/did/did?address={address}")).await
+        did::verify_owner(address, self.lookup_did(format!("/metaearth/did/did?address={address}")).await?)
     }
 
     /// ME ID owning a sub-account (off-chain REST only; not available from contracts).

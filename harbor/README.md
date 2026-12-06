@@ -86,6 +86,7 @@ Smoke test over stdio (initialize, tools/list, three tool calls):
 - Denom `umec`, 1 MEC = 10^8 umec. Minimum fee observed: 10000 umec (200000 gas MsgSend, 500000 gas wasm execute).
 - The REST gateway answers 403 to requests without a User-Agent (set by `Config::user_agent`). It may also
   403 a client IP outright; this was observed during development.
+- ME ID lookups verify `info.address` equals the queried address (exact match); otherwise `Error::DidAddressMismatch` (a re-issued DID number may leave a stale address index entry).
 - ME ID: `GET /metaearth/did/did?address=` returns `{"info":{did,status,regionId,kycLevel,sub_account,...}}`;
   an address without ME ID gives HTTP 500 "DID not found". Sub-accounts: `/metaearth/kyc/QuerySubAccountDidResponse?sub_account=` (off-chain only).
   Contracts may only use the Stargate queries `did.Did`, `wstaking.FixedDeposit`, `wstaking.Region`.

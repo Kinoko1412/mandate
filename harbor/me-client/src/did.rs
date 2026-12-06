@@ -48,6 +48,18 @@ pub fn parse_did_response(body: &str) -> Result<DidLookup> {
     Ok(DidLookup::NotFound)
 }
 
+/// Safety check: the record's address must equal the queried address (exact, case-sensitive).
+/// A DID number may be re-issued to a new address while a stale address->DID index entry remains,
+/// so a mismatching record must be treated as "no ME ID".
+pub fn verify_owner(queried: &str, lookup: DidLookup) -> Result<DidLookup> {
+    match lookup {
+        DidLookup::Found(d) if d.address != queried => {
+            Err(crate::error::Error::DidAddressMismatch { queried: queried.into(), returned: d.address })
+        }
+        other => Ok(other),
+    }
+}
+
 /// The chain answers 500 with "DID not found" for addresses without an ME ID.
 pub fn is_did_not_found(body: &str) -> bool {
     body.contains("DID not found")
@@ -79,6 +91,18 @@ mod tests {
         let DidLookup::Found(d) = r else { panic!() };
         assert!(!d.is_active());
         assert_eq!(d.kyc_level, "");
+    }
+
+    #[test]
+    fn address_must_match_exactly() {
+        use crate::error::Error;
+        let lk = || parse_did_response(OWNER).unwrap();
+        assert!(matches!(verify_owner("me1abc", lk()), Ok(DidLookup::Found(_))));
+        assert!(matches!(verify_owner("me1xyz", lk()), Err(Error::DidAddressMismatch { .. })));
+        assert!(matches!(verify_owner("ME1ABC", lk()), Err(Error::DidAddressMismatch { .. })));
+        let no_addr = parse_did_response(r#"{"info":{"did":"1","status":"DID_STATUS_ACTIVE"}}"#).unwrap();
+        assert!(matches!(verify_owner("me1abc", no_addr), Err(Error::DidAddressMismatch { .. })));
+        assert_eq!(verify_owner("me1abc", DidLookup::NotFound).unwrap(), DidLookup::NotFound);
     }
 
     #[test]
