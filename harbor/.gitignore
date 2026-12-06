@@ -1,0 +1,8 @@
+target/
+.env
+.env.*
+*.json
+!**/Cargo.json
+*mnemonic*
+*.key
+*.pem

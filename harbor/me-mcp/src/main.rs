@@ -1,0 +1,100 @@
+mod policy;
+
+use me_client::{Config, DidLookup, MeClient, Signer};
+use rmcp::{
+    ErrorData as McpError, ServiceExt,
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, ContentBlock},
+    schemars, tool, tool_router,
+    transport::stdio,
+};
+use serde::Deserialize;
+use std::{sync::Arc, time::Duration};
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct AddressArgs {
+    /// Main-account ME address (me1...)
+    address: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SendArgs {
+    /// Recipient address (me1...)
+    to: String,
+    /// Amount in umec (1 MEC = 100000000 umec). Capped at 100000 umec.
+    amount_umec: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct HashArgs {
+    /// Transaction hash (hex)
+    hash: String,
+}
+
+#[derive(Clone)]
+struct Harbor {
+    client: Arc<MeClient>,
+}
+
+fn ok_json(v: serde_json::Value) -> Result<CallToolResult, McpError> {
+    Ok(CallToolResult::success(vec![ContentBlock::text(v.to_string())]))
+}
+
+/// Tool-level failure: reported to the model as isError, not as a protocol error.
+fn fail(msg: impl std::fmt::Display) -> Result<CallToolResult, McpError> {
+    Ok(CallToolResult::error(vec![ContentBlock::text(msg.to_string())]))
+}
+
+#[tool_router(server_handler)]
+impl Harbor {
+    #[tool(description = "Look up the ME ID (DID) of a main account on the Meta Earth testnet: did, status, kyc_level, region_id. Returns found=false when the address has no ME ID.")]
+    async fn get_me_id_status(&self, Parameters(a): Parameters<AddressArgs>) -> Result<CallToolResult, McpError> {
+        match self.client.get_did(&a.address).await {
+            Ok(DidLookup::Found(d)) => ok_json(serde_json::json!({
+                "found": true, "did": d.did, "status": d.status, "active": d.is_active(),
+                "kyc_level": d.kyc_level, "region_id": d.region_id, "sub_accounts": d.sub_account,
+            })),
+            Ok(DidLookup::NotFound) => ok_json(serde_json::json!({"found": false, "address": a.address})),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(description = "Send umec on the Meta Earth TESTNET from the server's configured key. Testnet-only, max 100000 umec per call. Waits for inclusion and returns the tx result.")]
+    async fn send_mec(&self, Parameters(a): Parameters<SendArgs>) -> Result<CallToolResult, McpError> {
+        if let Err(e) = policy::check_chain(&self.client.config.chain_id).and(policy::check_amount(a.amount_umec as u128, policy::MAX_SEND_UMEC)) {
+            return fail(e);
+        }
+        let signer = match Signer::from_env(&self.client.config.account_prefix) {
+            Ok(s) => s,
+            Err(e) => return fail(e),
+        };
+        let hash = match self.client.send(&signer, &a.to, a.amount_umec as u128, "harbor/me-mcp").await {
+            Ok(h) => h,
+            Err(e) => return fail(e),
+        };
+        match self.client.wait_tx(&hash, Duration::from_secs(60)).await {
+            Ok(t) => ok_json(serde_json::json!({"from": signer.address(), "to": a.to, "amount_umec": a.amount_umec, "tx": t})),
+            Err(e) => fail(format!("broadcast ok, hash={hash}, but: {e}")),
+        }
+    }
+
+    #[tool(description = "Get the on-chain result of a transaction by hash (code, height, gas, log). found=false if not on chain yet.")]
+    async fn get_tx(&self, Parameters(a): Parameters<HashArgs>) -> Result<CallToolResult, McpError> {
+        match self.client.get_tx(&a.hash).await {
+            Ok(Some(t)) => ok_json(serde_json::json!({"found": true, "success": t.is_success(), "tx": t})),
+            Ok(None) => ok_json(serde_json::json!({"found": false, "hash": a.hash})),
+            Err(e) => fail(e),
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), String> {
+    let client = MeClient::new(Config::from_env()).map_err(|e| e.to_string())?;
+    // stdout carries the protocol; log to stderr only.
+    eprintln!("me-mcp: chain={} rest={}", client.config.chain_id, client.config.rest_url);
+    let service = Harbor { client: Arc::new(client) }.serve(stdio()).await.map_err(|e| e.to_string())?;
+    service.waiting().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
