@@ -1,0 +1,163 @@
+# me-mcp quickstart (for reviewers, about 5 minutes)
+
+`me-mcp` is a stdio MCP server. It exposes four tools (from `src/main.rs`):
+
+| tool | needs network / key | purpose |
+|---|---|---|
+| `lint_contract(path)` | no | Run `me-lint` (rules ME001-ME005) on a CosmWasm crate, `.rs` or `.wasm`; path must be inside `ME_LINT_ROOTS`. Read-only. |
+| `get_me_id_status(address)` | ME testnet REST | Look up an ME ID. |
+| `get_tx(hash)` | ME testnet REST | Look up a transaction. |
+| `send_mec(to, amount_umec)` | testnet REST + a key | Testnet-only, capped at 100000 umec. **Not needed for this quickstart; configure no key.** |
+
+The quickstart only uses `lint_contract`: offline, no key, no network.
+
+## Prerequisites
+
+- Docker (any recent Docker Desktop / Engine), about 2 GB free disk for the build, 2 GB RAM.
+- Git and this repository (`harbor/` directory is the build context).
+- Optional, only for the verify script: Python 3.9+.
+- A contract directory to lint. This repo ships a fixture with two known ME001 findings:
+  `me-lint/tests/fixtures/kya_cw_before/`.
+
+## 1. Build the image once (measured 2m54s with `CARGO_BUILD_JOBS=2` and the Rust base image already pulled; the first base-image pull adds a few minutes; the final image is about 146 MB)
+
+From the `harbor/` directory:
+
+```sh
+docker build --build-arg CARGO_BUILD_JOBS=2 -f me-mcp/Dockerfile -t me-mcp .
+```
+
+(Multi-stage: `rust:1-slim-bookworm` builds, `debian:bookworm-slim` runs. `CARGO_BUILD_JOBS=2` keeps RAM low; omit on a big machine.)
+
+The one-line server command used by every client below is:
+
+```
+docker run -i --rm -v <CONTRACT_DIR>:/work:ro me-mcp
+```
+
+`<CONTRACT_DIR>` is the folder of contracts you want linted (use an absolute path). It appears inside the container as `/work`, which is the only root `lint_contract` may read. No ports, no secrets.
+
+## 2. Verify (one command, no AI client needed)
+
+From `harbor/` (Git Bash / macOS / Linux; on PowerShell replace `$PWD` with `${PWD}` and use forward slashes):
+
+```sh
+python me-mcp/verify_stdio.py -- docker run -i --rm \
+  -v "$PWD/me-lint/tests/fixtures/kya_cw_before:/work:ro" me-mcp
+```
+
+On Git Bash for Windows, prefix with `MSYS_NO_PATHCONV=1`.
+
+Expected output (actually observed; messages truncated here):
+
+```
+initialize -> {'name': 'rmcp', 'version': '3.12.1'}
+tools/list  -> ['get_me_id_status', 'get_tx', 'lint_contract', 'send_mec']
+lint_contract -> 2 findings
+  ME001 high src/contract.rs:109  `check_owner_me_id` uses the result of the DID query ...
+  ME001 medium src/contract.rs:177  `query` uses the result of the DID query ...
+RESULT: OK (ME001 reported)
+```
+
+Exit code 0 means the server works end to end. Takes about 1 second once the image exists.
+
+## 3. Client configuration
+
+### Tested
+
+1. **Raw stdio JSON-RPC** (step 2) against the Docker image: initialize, tools/list, tools/call `lint_contract`; 2 ME001 findings.
+2. **Claude Code** (headless, `claude -p --strict-mcp-config --mcp-config .mcp.json`) with a project-scope `.mcp.json` created by the `claude mcp add --scope project` command below (Docker variant). The model called `lint_contract` on `/work` and reported the same 2 ME001 findings. The interactive approval prompt for project-scope servers (`claude` asks you to trust `.mcp.json` on first start) was not exercised.
+
+For the Claude Code run, the exact command was:
+
+```sh
+claude mcp add --scope project me-mcp -- docker run -i --rm -v /abs/path/to/contracts:/work:ro me-mcp
+```
+
+### Examples only (written from each client's documented format, NOT tested by us)
+
+Replace `/abs/path/to/contracts` with your contract folder. On Windows use forward slashes, e.g. `C:/Users/you/contracts`.
+
+**Claude Desktop** - `claude_desktop_config.json` (Settings > Developer > Edit Config; macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`). Restart the app afterwards.
+
+```json
+{
+  "mcpServers": {
+    "me-mcp": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
+    }
+  }
+}
+```
+
+**Cursor** - `.cursor/mcp.json` in the project (or `~/.cursor/mcp.json` for all projects):
+
+```json
+{
+  "mcpServers": {
+    "me-mcp": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
+    }
+  }
+}
+```
+
+**Claude Code** (tested, see above) - one command (`--scope project` writes a shared `.mcp.json`; without it the server is stored in your user-level Claude config):
+
+```sh
+claude mcp add --scope project me-mcp -- docker run -i --rm -v /abs/path/to/contracts:/work:ro me-mcp
+```
+
+or a project `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "me-mcp": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
+    }
+  }
+}
+```
+
+Then ask the agent: "Use lint_contract on /work and summarise the findings."
+
+### Alternative without Docker (`cargo install`)
+
+Needs a Rust toolchain (edition 2024, Rust 1.85+) and a C-capable linker. Note: the project README says the native Windows *gnu* toolchain cannot build this workspace; use MSVC toolchain, WSL or Docker on Windows (not tested by us).
+
+```sh
+cargo install --locked --path me-mcp          # from harbor/ ; installs the `me-mcp` binary
+```
+
+Then use `"command": "me-mcp"` with no args and set the allowed root via env, e.g. Claude Desktop / Cursor:
+
+```json
+{
+  "mcpServers": {
+    "me-mcp": {
+      "command": "me-mcp",
+      "args": [],
+      "env": { "ME_LINT_ROOTS": "/abs/path/to/contracts" }
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add me-mcp -e ME_LINT_ROOTS=/abs/path/to/contracts -- me-mcp`.
+With this variant, pass the real absolute path to `lint_contract` (not `/work`). Verify with
+`python me-mcp/verify_stdio.py --server-path "$PWD/me-lint/tests/fixtures/kya_cw_before" -- me-mcp` after exporting `ME_LINT_ROOTS` to that directory.
+
+## Troubleshooting
+
+- **`refused: '...' is outside the allowed lint roots`**: the path is not under `ME_LINT_ROOTS` (Docker image default `/work`). Mount the contract folder to `/work` and ask for `/work` or `/work/<sub>`.
+- **Client shows the server as failed / no tools**: run the docker command by hand in a terminal; it should print `me-mcp: chain=... rest=...` on stderr and wait for input. Check that the image `me-mcp` exists (`docker images me-mcp`) and Docker is running. Docker Desktop clients launched from a GUI sometimes lack `docker` on PATH: use the full path to `docker` in `command`.
+- **Windows path mangling in Git Bash**: set `MSYS_NO_PATHCONV=1`, or use `C:/...` paths in JSON configs.
+- **Do not add `-t`**: a TTY corrupts the stdio protocol. Keep `-i` only, and never print to stdout from wrappers.
+- **Out of memory during build**: keep `--build-arg CARGO_BUILD_JOBS=2` (or 1).
+- **Docker not allowed**: use the `cargo install` variant.
+- **Empty findings on your own contract**: `me-lint` only analyses crates whose Cargo.toml depends on `cosmwasm-std` (the bundled fixture has no Cargo.toml and is still analysed, so a bare directory of `.rs` files works too); see `harbor/README.md` for scope and known limits. A clean run is not a proof of safety.
+- The other three tools need network access to the ME testnet and, for `send_mec`, a throw-away testnet key (`ME_KEYS_FILE`/`ME_MNEMONIC`); they are outside this quickstart.
