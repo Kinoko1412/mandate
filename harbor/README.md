@@ -24,11 +24,14 @@ Repository: https://github.com/Kinoko1412/mandate (private; reviewer access is g
    ```sh
    cd harbor && ./docker.sh "cargo test"
    ```
-4. On-chain record (ME testnet `mechain_400-1`, kya-cw, code id 79; full list in `contracts/kya-cw/deploy/out/kya-fix-testnet.json`):
-   - store_code tx `856624D6928331CC78A5629C20F5A45E67EA0B93ADB6D427DC71ADCE1A325875`
-   - accepted spend tx `894946F86E164A609A15D7906357D787BA1F53E3772F0AFED747FBC7F8BFBAE7`
-   - rejected spend tx (owner without ME ID, included with code 5) `BCCEE080D4E63779B02E24C809D34288ADDBDCB646DC056661516AF0BEB68DDD`
-   - contract `me1chmdaett2tessxyvy6zvcealchznls7h80eynn3fgxfcy6qludeqvn2nmd`
+4. On-chain record (ME testnet `mechain_400-1`, kya-cw). Current build: code id 80 (full list in `contracts/kya-cw/deploy/out/kya-redeploy-testnet.json`):
+   - contract `me1588525l36yct89vyhf64p23ksvwcalzkvw26tk64zqmwtywt720sucr3g4`
+   - accepted spend tx with no memo field (confirms the empty-memo fix) `1935C360B9BF9998EBEB568170605103ACD8E4D3F68A1ECEF0572297674C511D` (code 0)
+   - Reject path (owner without ME ID → spend refused) verified on chain with code 79; code 80 verifies the accept path and the empty-memo fix. Earlier build, code id 79 (full list in `contracts/kya-cw/deploy/out/kya-fix-testnet.json`):
+     - store_code tx `856624D6928331CC78A5629C20F5A45E67EA0B93ADB6D427DC71ADCE1A325875`
+     - accepted spend tx `894946F86E164A609A15D7906357D787BA1F53E3772F0AFED747FBC7F8BFBAE7`
+     - rejected spend tx (owner without ME ID, included with code 5) `BCCEE080D4E63779B02E24C809D34288ADDBDCB646DC056661516AF0BEB68DDD`
+     - contract `me1chmdaett2tessxyvy6zvcealchznls7h80eynn3fgxfcy6qludeqvn2nmd`
 
 CI workflow included (manual trigger): `.github/workflows/ci.yml` runs `cargo test`, the cosmwasm optimizer 0.15.1 build with sha256 in the job summary, `cosmwasm-check` 1.4.x and a me-lint self-scan. It only runs when started by hand (`workflow_dispatch`); nothing runs on push or pull request.
 
