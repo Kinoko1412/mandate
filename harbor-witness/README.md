@@ -19,11 +19,10 @@ Prerequisites: Docker (Docker Desktop or Docker Engine, verified with 29.x), Git
    ```
    Expect two runs of `4 passed` (unit) and `24 passed` (integration), all `test result: ok`.
    - `docker.sh` is a POSIX script: on PowerShell run `bash ./docker.sh "..."` (Git for Windows provides bash). It sets `MSYS_NO_PATHCONV=1` itself, so no prefix is needed in Git Bash.
-   - It uses the fixed cache volumes `hw-target` and `hw-cargo-registry` and the container name `hw-build`; a second run while the first is still going fails with "container name already in use" (set `CONTAINER_NAME=other` to avoid that). The volume names are not configurable; to use fresh volumes, run the equivalent command by hand (Git Bash; replace the volume names):
+   - By default it uses the cache volumes `hw-target` and `hw-cargo-registry` and the container name `hw-build`; a second run while the first is still going fails with "container name already in use". Override any of them with environment variables, e.g. fresh volumes:
      ```sh
-     MSYS_NO_PATHCONV=1 docker run --rm -i -v "$(pwd -W):/src" -v my-target:/src/contract/target -v my-registry:/usr/local/cargo/registry -e CARGO_BUILD_JOBS=2 -w /src/contract rust:1-slim-bookworm sh -c "cargo test && cargo test --features test-only-witness"
+     TARGET_VOL=my-target REGISTRY_VOL=my-registry CONTAINER_NAME=my-build ./docker.sh "cargo test && cargo test --features test-only-witness"
      ```
-     (run from `harbor-witness/`; on macOS / Linux use `$(pwd)` instead of `$(pwd -W)`).
 3. Optional, see the demo: `cd web && npm install && npm run dev` (fictional scenario, simulated data, nothing is sent).
 4. On-chain record (ME testnet `mechain_400-1`). Primary: production build, code id 81 (wasm sha256 `01d8d902f43b063fb5efd96bc570b87758e1bd3b81d0c8d4294708ad03fc0194`, reproducible from the same commit; `test-only-witness` off; full list in `deploy/out/results-prod.json`):
    - contract [`me1mwzgmnulkgk4r5txrvr2ve3zvjdhxj09epvpwr5yeeqp4xqdsmfst44xas`](https://www.explorer-testnet.me/en-US/accountDetails/me1mwzgmnulkgk4r5txrvr2ve3zvjdhxj09epvpwr5yeeqp4xqdsmfst44xas?isContractAddress=true)
