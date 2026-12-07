@@ -498,3 +498,76 @@ fn v6_live_checks_are_kept() {
         assert!(r.findings.is_empty(), "{n}: {:?}", r.findings);
     }
 }
+
+// ---- v7: ME001 "empty address passes"; modules of a crate whose [lib] path is not src/lib.rs ----
+// All fixtures are synthetic. The `[lib] path` case was inspired by the sixth held-out corpus (a crate with
+// `path = "contract.rs"` whose `#[cfg(test)] mod test;` file was reported); no source of that corpus is copied.
+
+fn v7(name: &str) -> Report {
+    fixture(&format!("v7/{name}"))
+}
+
+/// A comparison that an empty value short-circuits towards "accept" is not a check, whichever way it is written.
+#[test]
+fn v7_empty_address_passing_is_not_a_check() {
+    let mut missed = vec![];
+    for n in [
+        "me001_empty_or_eq_pay_bad",
+        "me001_not_empty_and_ne_reject_bad",
+        "me001_empty_str_eq_or_eq_early_ok_bad",
+        "me001_len_zero_or_eq_bad",
+        "me001_match_empty_arm_pass_bad",
+        "me001_if_let_empty_pass_bad",
+    ] {
+        let r = v7(n);
+        let ok = r.findings.iter().any(|f| f.rule == "ME001" && f.severity == me_lint::Severity::High) && r.findings.iter().all(|f| f.rule == "ME001");
+        if !ok {
+            missed.push(n);
+        }
+    }
+    assert!(missed.is_empty(), "no high ME001 for: {missed:?}");
+}
+
+/// Controls: an empty value that is rejected (the R4 shape and its variants) is still a check.
+#[test]
+fn v7_empty_address_rejected_is_still_a_check() {
+    for n in [
+        "me001_empty_or_ne_reject_ok",
+        "me001_not_empty_and_eq_else_reject_ok",
+        "me001_if_let_binding_empty_or_ne_ok",
+        "me001_match_empty_arm_reject_ok",
+        "me001_if_let_empty_reject_ok",
+        "me001_len_zero_or_ne_reject_ok",
+    ] {
+        let r = v7(n);
+        assert!(r.findings.is_empty(), "{n}: {:?}", r.findings);
+    }
+}
+
+/// `#[cfg(test)] mod x;` is resolved from the real crate root: `[lib] path = ...` (any location), not only src/lib.rs.
+#[test]
+fn v7_custom_lib_path_test_modules_are_excluded() {
+    for (n, files) in [("libpath_root_contract_rs_bad", 1), ("libpath_nested_dir_bad", 1)] {
+        let r = v7(n);
+        assert!(r.findings.is_empty(), "{n}: {:?}", r.findings);
+        assert_eq!(r.dropped.cfg_test_module_files, files, "{n}");
+    }
+    // `./app/root.rs`: the directory-style test module is dropped; the plain module `helper` is still analysed
+    let r = v7("libpath_dot_prefix_and_submodule_bad");
+    assert_eq!(r.dropped.cfg_test_module_files, 2, "{:?}", r.parse_errors);
+    assert!(!r.findings.is_empty() && r.findings.iter().all(|f| f.file == "app/helper.rs"), "{:?}", r.findings);
+}
+
+/// Controls: a `mod test;` without cfg(test) is part of the crate; the default src/lib.rs and a plain module that
+/// happens to be called `contract` keep their v6 behaviour.
+#[test]
+fn v7_lib_path_controls() {
+    let r = v7("libpath_custom_test_not_cfg_ok");
+    assert!(!r.findings.is_empty() && r.findings.iter().all(|f| f.file == "test.rs"), "{:?}", r.findings);
+    assert_eq!(r.dropped.cfg_test_module_files, 0);
+    for n in ["libpath_default_lib_ok", "libpath_regular_module_named_like_root_ok"] {
+        let r = v7(n);
+        assert!(r.findings.is_empty(), "{n}: {:?}", r.findings);
+        assert_eq!(r.dropped.cfg_test_module_files, 1, "{n}");
+    }
+}
