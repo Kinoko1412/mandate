@@ -137,3 +137,50 @@ fn non_cosmwasm_crate_is_skipped() {
     let r = fixture("not_cosmwasm");
     assert!(r.findings.is_empty() && r.files_scanned == 0);
 }
+
+/// Synthetic ME contracts (hand-written, NOT real-world code). Ground truth is the author's judgement of what a
+/// correct linter should do; the test pins rules v2 behaviour, including its known misses and false alarms.
+/// (fixture, ground-truth rule that should fire or None)
+const SYNTHETIC: &[(&str, Option<&str>)] = &[
+    ("s01_direct_inline_bad", Some("ME001")),
+    ("s02_helper_bad", Some("ME001")),
+    ("s03_two_layer_helper_bad", Some("ME001")),
+    ("s04_subaccount_bad", Some("ME001")),
+    ("s05_compare_in_match_guard_ok", None),
+    ("s06_compare_in_other_fn_ok", None),
+    ("s07_wrong_party_sender_bad", Some("ME001")),
+    ("s08_wrong_party_unrelated_address_bad", Some("ME001")),
+    ("s09_query_and_execute_bad", Some("ME001")),
+    ("s10_helper_verifies_ok", None),
+    ("s11_mec_1e6_bad", Some("ME004")),
+    ("s12_mec_1e8_ok", None),
+    ("s13_unrelated_million_ok", None),
+    ("s14_mec_pow6_bad", Some("ME004")),
+];
+/// Rules-v2 behaviour that disagrees with ground truth (documented, to be addressed in v3).
+const KNOWN_FALSE_NEGATIVES: &[&str] = &["s08_wrong_party_unrelated_address_bad"];
+const KNOWN_FALSE_POSITIVES: &[&str] = &["s06_compare_in_other_fn_ok"];
+
+#[test]
+fn synthetic_me_fixtures_match_documented_behaviour() {
+    let (mut fnv, mut fpv) = (vec![], vec![]);
+    for (name, expect) in SYNTHETIC {
+        let r = fixture(&format!("synthetic_me/{name}"));
+        let fired = |code: &str| r.findings.iter().any(|f| f.rule == code);
+        match expect {
+            Some(code) if !fired(code) => fnv.push(*name),
+            None if !r.findings.is_empty() => fpv.push(*name),
+            Some(code) if r.findings.iter().any(|f| f.rule != *code) => fpv.push(*name),
+            _ => {}
+        }
+    }
+    assert_eq!(fnv, KNOWN_FALSE_NEGATIVES, "false negatives changed");
+    assert_eq!(fpv, KNOWN_FALSE_POSITIVES, "false positives changed");
+}
+
+#[test]
+fn synthetic_s09_gate_and_display_severities() {
+    let r = fixture("synthetic_me/s09_query_and_execute_bad");
+    let me001: Vec<_> = r.findings.iter().filter(|f| f.rule == "ME001").collect();
+    assert!(!me001.is_empty() && me001.iter().all(|f| f.severity == me_lint::Severity::High), "shared helper reachable from execute is a gate: {me001:?}");
+}
