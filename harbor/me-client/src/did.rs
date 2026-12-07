@@ -1,24 +1,39 @@
 use crate::error::Result;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde_json::Value;
 
 /// ME ID (DID) record as returned by `/metaearth/did/did?address=`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DidInfo {
     pub did: String,
-    #[serde(default)]
     pub address: String,
     /// e.g. `DID_STATUS_ACTIVE`
     pub status: String,
     /// e.g. `KYC_LEVEL_ONE`
-    #[serde(rename = "kycLevel", default)]
     pub kyc_level: String,
-    #[serde(rename = "regionId", default)]
     pub region_id: String,
-    #[serde(default)]
+    /// The chain returns `[]`, `""` or a list of strings depending on the account; all are accepted.
     pub sub_account: Vec<String>,
 }
 
 impl DidInfo {
+    /// Build from the JSON value of a DID record. Hand-written (no serde deserialize_any / untagged):
+    /// `sub_account` may be `[]`, `""`, a string, or an array of strings; missing fields default to empty.
+    pub fn from_value(v: &Value) -> Result<DidInfo> {
+        let obj = v.as_object().ok_or_else(|| crate::error::Error::from(<serde_json::Error as serde::de::Error>::custom("DID record is not a JSON object")))?;
+        let text = |k: &str| match obj.get(k) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        };
+        let sub_account = match obj.get("sub_account") {
+            Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from).collect(),
+            Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
+            _ => vec![],
+        };
+        Ok(DidInfo { did: text("did"), address: text("address"), status: text("status"), kyc_level: text("kycLevel"), region_id: text("regionId"), sub_account })
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == "DID_STATUS_ACTIVE"
     }
@@ -30,20 +45,14 @@ pub enum DidLookup {
     NotFound,
 }
 
-#[derive(Deserialize)]
-struct Wrapper {
-    info: Option<DidInfo>,
-}
-
 /// Accepts `{"info": {...}}` (main account) or a bare record (tolerant for the sub-account endpoint).
 pub fn parse_did_response(body: &str) -> Result<DidLookup> {
     let v: serde_json::Value = serde_json::from_str(body)?;
-    if v.get("info").is_some() {
-        let w: Wrapper = serde_json::from_value(v)?;
-        return Ok(w.info.map_or(DidLookup::NotFound, DidLookup::Found));
+    if let Some(info) = v.get("info") {
+        return if info.is_null() { Ok(DidLookup::NotFound) } else { Ok(DidLookup::Found(DidInfo::from_value(info)?)) };
     }
     if v.get("did").is_some() {
-        return Ok(DidLookup::Found(serde_json::from_value(v)?));
+        return Ok(DidLookup::Found(DidInfo::from_value(&v)?));
     }
     Ok(DidLookup::NotFound)
 }
@@ -83,6 +92,22 @@ mod tests {
             }
             _ => panic!("expected Found"),
         }
+    }
+
+    /// Real testnet response (2026-11-24, kya-cw spike): `sub_account` is an empty string, not an array.
+    const REAL_EMPTY_STRING: &str = r#"{"info":{"did":"2605105872869","address":"me1qzxz57yv6sekvkaahgh6tj6cwqc4ntc6xakplw","pubkey":"{\"@type\": \"/cosmos.crypto.secp256k1.PubKey\",\"key\": \"\"}","status":"DID_STATUS_ACTIVE","regionId":"me_earth","kycLevel":"KYC_LEVEL_TWO","sub_account":""}}"#;
+
+    #[test]
+    fn sub_account_empty_string_array_or_list() {
+        let DidLookup::Found(d) = parse_did_response(REAL_EMPTY_STRING).unwrap() else { panic!() };
+        assert!(d.is_active() && d.sub_account.is_empty());
+        assert_eq!(d.address, "me1qzxz57yv6sekvkaahgh6tj6cwqc4ntc6xakplw");
+        let DidLookup::Found(d) = parse_did_response(r#"{"info":{"did":"1","status":"DID_STATUS_ACTIVE","sub_account":["me1a","me1b"]}}"#).unwrap() else { panic!() };
+        assert_eq!(d.sub_account, vec!["me1a", "me1b"]);
+        let DidLookup::Found(d) = parse_did_response(r#"{"info":{"did":"1","status":"DID_STATUS_ACTIVE","sub_account":"me1a"}}"#).unwrap() else { panic!() };
+        assert_eq!(d.sub_account, vec!["me1a"]);
+        let DidLookup::Found(d) = parse_did_response(r#"{"info":{"did":"1","status":"DID_STATUS_ACTIVE","sub_account":null}}"#).unwrap() else { panic!() };
+        assert!(d.sub_account.is_empty());
     }
 
     #[test]
