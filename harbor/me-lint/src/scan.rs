@@ -1,13 +1,19 @@
 //! AST scanner: one pass per file collecting findings (ME002-ME005) and per-function facts for ME001.
 
-use crate::model::{Confidence, Finding, Severity};
+use crate::model::{Confidence, Finding, MeHub, Severity};
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use std::collections::HashMap;
 use syn::visit::{self, Visit};
 
 pub const DID_PATH: &str = "/metaearth.did.Query/Did";
-pub const WHITELIST: [&str; 3] = [DID_PATH, "/metaearth.wstaking.Query/FixedDeposit", "/metaearth.wstaking.Query/Region"];
+/// Stargate query whitelist of ME (me-hub app/keepers/wasm_me_query.go). Paths accepted by every me-hub version:
+pub const WHITELIST_COMMON: [&str; 2] = [DID_PATH, "/metaearth.wstaking.Query/Region"];
+/// Accepted up to me-hub v2.0.19 (testnet runs v2.0.18-8 at the time of writing); removed in v2.0.20.
+pub const PATH_OLD_ONLY: &str = "/metaearth.wstaking.Query/FixedDeposit";
+/// Added in me-hub v2.0.20 (released 2026-12-07; same response type QueryGetFixedDepositResponse); not accepted before.
+pub const PATH_NEW_ONLY: &str = "/metaearth.wstaking.Query/FixedDepositForSctPrompt";
+const WHITELIST_TEXT: &str = "me-hub allows /metaearth.did.Query/Did and /metaearth.wstaking.Query/Region on every version, /metaearth.wstaking.Query/FixedDeposit up to v2.0.19, and /metaearth.wstaking.Query/FixedDepositForSctPrompt from v2.0.20 (source: me-hub v2.0.20 app/keepers/wasm_me_query.go, AcceptListStargateQuerier in wasmd v0.43.0)";
 /// Network minimum fee (umec), see README.
 pub const MIN_FEE_UMEC: u128 = 10_000;
 
@@ -16,6 +22,39 @@ pub struct Call {
     pub name: String,
     pub line: usize,
     pub col: usize,
+    /// Indices into `FnFacts::binds` of the let/if-let/match-arm/closure bindings whose initialiser contains this call.
+    pub binds: Vec<usize>,
+}
+
+/// A binding introduced from an expression: `let PAT = EXPR`, `if let PAT = EXPR`, `match EXPR { PAT => .. }`,
+/// or the closure parameters of `EXPR.map(|PAT| ..)`.
+#[derive(Debug, Clone, Default)]
+pub struct Bind {
+    pub vars: Vec<String>,
+    /// Identifiers used in EXPR (to propagate taint: bindings derived from a DID record are DID records too).
+    pub mentions: Vec<String>,
+    /// Roots of `.address` accesses inside EXPR (the binding then holds an address taken from those roots).
+    pub addr_roots: Vec<String>,
+    /// Names bound to an `address` field by a destructuring pattern (`let Did { address, .. } = ..`).
+    pub addr_vars: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Operand {
+    /// Root identifiers of every `.address` / `.address()` access in the operand.
+    pub addr_roots: Vec<String>,
+    /// Every identifier used in the operand.
+    pub idents: Vec<String>,
+    /// Literal (or constant-like) value.
+    pub is_lit: bool,
+    /// The operand is a bare variable (possibly borrowed / cloned / to_string-ed).
+    pub bare: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Cmp {
+    pub a: Operand,
+    pub b: Operand,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -32,6 +71,10 @@ pub struct FnFacts {
     pub param_idents: Vec<String>,
     pub ret_idents: Vec<String>,
     pub calls: Vec<Call>,
+    pub binds: Vec<Bind>,
+    pub cmps: Vec<Cmp>,
+    /// Bindings currently being initialised (innermost last); not part of the result.
+    pub active_binds: Vec<usize>,
 }
 
 fn pos(span: Span) -> (usize, usize) {
@@ -39,14 +82,67 @@ fn pos(span: Span) -> (usize, usize) {
     (s.line, s.column + 1)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tri {
+    True,
+    False,
+    Unknown,
+}
+
+fn tri_not(t: Tri) -> Tri {
+    match t {
+        Tri::True => Tri::False,
+        Tri::False => Tri::True,
+        Tri::Unknown => Tri::Unknown,
+    }
+}
+
+/// Evaluate a cfg predicate for a NON-test build (`test` = false, everything else unknown).
+fn eval_cfg(m: &syn::Meta) -> Tri {
+    match m {
+        syn::Meta::Path(p) if p.is_ident("test") => Tri::False,
+        syn::Meta::List(l) => {
+            let name = l.path.get_ident().map(|i| i.to_string()).unwrap_or_default();
+            let parsed = l.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated);
+            let Ok(args) = parsed else { return Tri::Unknown };
+            let vals: Vec<Tri> = args.iter().map(eval_cfg).collect();
+            match name.as_str() {
+                "not" if vals.len() == 1 => tri_not(vals[0]),
+                "all" => {
+                    if vals.contains(&Tri::False) {
+                        Tri::False
+                    } else if vals.iter().all(|v| *v == Tri::True) {
+                        Tri::True
+                    } else {
+                        Tri::Unknown
+                    }
+                }
+                "any" => {
+                    if vals.contains(&Tri::True) {
+                        Tri::True
+                    } else if !vals.is_empty() && vals.iter().all(|v| *v == Tri::False) {
+                        Tri::False
+                    } else {
+                        Tri::Unknown
+                    }
+                }
+                _ => Tri::Unknown,
+            }
+        }
+        _ => Tri::Unknown,
+    }
+}
+
+/// True when the item only exists in test builds: `#[test]`, or a `#[cfg(..)]` that is definitely false when
+/// `test` is off (`cfg(test)`, `cfg(all(test, ..))`). `any(test, feature = ..)`, `not(test)`, `feature = "testing"`
+/// and `cfg_attr(..)` are NOT test-only.
 pub fn attrs_are_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
         if a.path().is_ident("test") {
             return true;
         }
         if a.path().is_ident("cfg") {
-            let t = a.meta.to_token_stream().to_string();
-            return t.contains("test") && !t.contains("not");
+            return a.parse_args::<syn::Meta>().map(|m| eval_cfg(&m) == Tri::False).unwrap_or(false);
         }
         false
     })
@@ -153,11 +249,51 @@ pub struct Scanner<'a> {
     mec_ctx: bool,
     /// >0 while inside a const/static initialiser (compile-time evaluated: floats there never reach wasm).
     const_depth: usize,
+    /// Items skipped because they only exist in test builds.
+    pub cfg_dropped: usize,
+    hub: MeHub,
 }
 
 impl<'a> Scanner<'a> {
-    pub fn new(file: &'a str, consts: &'a HashMap<String, String>, mec_ctx: bool) -> Self {
-        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0 }
+    pub fn new(file: &'a str, consts: &'a HashMap<String, String>, mec_ctx: bool, hub: MeHub) -> Self {
+        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0, cfg_dropped: 0, hub }
+    }
+
+    fn skip(&mut self, attrs: &[syn::Attribute]) -> bool {
+        if attrs_are_test(attrs) {
+            self.cfg_dropped += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn new_bind(&mut self, vars: Vec<String>, addr_vars: Vec<String>, e: &syn::Expr) -> Option<usize> {
+        let op = operand(e);
+        let vars: Vec<String> = vars.into_iter().filter(|v| v != "_" && !v.chars().next().map(|c| c.is_uppercase()).unwrap_or(true)).collect();
+        let f = self.stack.last_mut()?;
+        f.binds.push(Bind { vars, mentions: op.idents, addr_roots: op.addr_roots, addr_vars });
+        Some(f.binds.len() - 1)
+    }
+
+    fn push_binds(&mut self, ids: &[usize]) {
+        if let Some(f) = self.stack.last_mut() {
+            f.active_binds.extend_from_slice(ids);
+        }
+    }
+
+    fn pop_binds(&mut self, n: usize) {
+        if let Some(f) = self.stack.last_mut() {
+            let k = f.active_binds.len().saturating_sub(n);
+            f.active_binds.truncate(k);
+        }
+    }
+
+    fn record_cmp(&mut self, a: &syn::Expr, b: &syn::Expr) {
+        let c = Cmp { a: operand(a), b: operand(b) };
+        if let Some(f) = self.stack.last_mut() {
+            f.cmps.push(c);
+        }
     }
 
     fn symbol(&self) -> Option<String> {
@@ -168,7 +304,7 @@ impl<'a> Scanner<'a> {
     fn push(&mut self, rule: &'static str, severity: Severity, confidence: Confidence, span: Span, title: &'static str, message: String, suggestion: &str) {
         let (line, column) = pos(span);
         let symbol = self.symbol();
-        self.out.push(Finding { rule, severity, confidence, file: self.file.to_string(), line, column, symbol, title, message, suggestion: suggestion.to_string() });
+        self.out.push(Finding { rule, severity, confidence, file: self.file.to_string(), line, column, symbol, title, message, suggestion: suggestion.to_string(), mitigation: None });
     }
 
     fn enter(&mut self, sig: &syn::Signature, attrs: &[syn::Attribute]) {
@@ -326,6 +462,118 @@ fn macro_tokens(m: &syn::Macro) -> Vec<Tok> {
     v
 }
 
+fn root_ident(e: &syn::Expr) -> Option<String> {
+    use syn::Expr::*;
+    match e {
+        Path(p) => p.path.segments.first().map(|s| s.ident.to_string()),
+        Field(f) => root_ident(&f.base),
+        MethodCall(m) => root_ident(&m.receiver),
+        Reference(r) => root_ident(&r.expr),
+        Paren(p) => root_ident(&p.expr),
+        Group(g) => root_ident(&g.expr),
+        Unary(u) => root_ident(&u.expr),
+        Try(t) => root_ident(&t.expr),
+        Cast(c) => root_ident(&c.expr),
+        Index(i) => root_ident(&i.expr),
+        Call(c) => c.args.first().and_then(root_ident),
+        _ => None,
+    }
+}
+
+/// `address`, or a field of a typed DID-record wrapper struct that carries it (`record_address`, `did_address`, ...).
+fn is_addr_member(n: &str) -> bool {
+    n == "address" || matches!(n, "record_address" | "did_address" | "returned_address" | "resp_address" | "response_address" | "info_address" | "result_address" | "actual_address")
+}
+
+struct OperandCollector {
+    op: Operand,
+}
+impl<'ast> Visit<'ast> for OperandCollector {
+    fn visit_expr_field(&mut self, i: &'ast syn::ExprField) {
+        if matches!(&i.member, syn::Member::Named(n) if is_addr_member(&n.to_string())) {
+            if let Some(r) = root_ident(&i.base) {
+                self.op.addr_roots.push(r);
+            }
+        }
+        visit::visit_expr_field(self, i);
+    }
+    fn visit_expr_method_call(&mut self, i: &'ast syn::ExprMethodCall) {
+        if i.method == "address" {
+            if let Some(r) = root_ident(&i.receiver) {
+                self.op.addr_roots.push(r);
+            }
+        }
+        visit::visit_expr_method_call(self, i);
+    }
+    fn visit_expr_path(&mut self, i: &'ast syn::ExprPath) {
+        if let Some(seg) = i.path.segments.first() {
+            self.op.idents.push(seg.ident.to_string());
+        }
+        visit::visit_expr_path(self, i);
+    }
+}
+
+fn operand(e: &syn::Expr) -> Operand {
+    let mut c = OperandCollector { op: Operand::default() };
+    c.visit_expr(e);
+    let mut op = c.op;
+    // strip borrows / conversions to decide literal-ness and bare-variable-ness
+    let mut cur = e;
+    loop {
+        use syn::Expr::*;
+        match cur {
+            Reference(r) => cur = &r.expr,
+            Paren(p) => cur = &p.expr,
+            Group(g) => cur = &g.expr,
+            MethodCall(m) if matches!(m.method.to_string().as_str(), "to_string" | "as_str" | "clone" | "to_owned" | "into" | "as_ref" | "to_lowercase" | "to_ascii_lowercase") && m.args.is_empty() => cur = &m.receiver,
+            _ => break,
+        }
+    }
+    match cur {
+        syn::Expr::Lit(_) => op.is_lit = true,
+        syn::Expr::Path(p) => {
+            if let Some(id) = p.path.get_ident() {
+                let n = id.to_string();
+                if n.chars().all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()) {
+                    op.is_lit = true; // CONSTANT
+                } else {
+                    op.bare = Some(n);
+                }
+            }
+        }
+        _ => {}
+    }
+    op
+}
+
+fn pat_addr_vars(p: &syn::Pat) -> Vec<String> {
+    struct P(Vec<String>);
+    impl<'ast> Visit<'ast> for P {
+        fn visit_field_pat(&mut self, i: &'ast syn::FieldPat) {
+            if matches!(&i.member, syn::Member::Named(n) if n == "address") {
+                self.0.extend(pat_idents(&i.pat));
+            }
+            visit::visit_field_pat(self, i);
+        }
+    }
+    let mut v = P(vec![]);
+    v.visit_pat(p);
+    v.0
+}
+
+fn pat_idents(p: &syn::Pat) -> Vec<String> {
+    struct P(Vec<String>);
+    impl<'ast> Visit<'ast> for P {
+        fn visit_pat_ident(&mut self, i: &'ast syn::PatIdent) {
+            self.0.push(i.ident.to_string());
+            visit::visit_pat_ident(self, i);
+        }
+    }
+    let mut v = P(vec![]);
+    v.visit_pat(p);
+    v.0
+}
+
 fn type_idents(t: &syn::Type, out: &mut Vec<String>) {
     struct T<'a>(&'a mut Vec<String>);
     impl<'ast> Visit<'ast> for T<'_> {
@@ -375,12 +623,12 @@ fn mentions_address(e: &syn::Expr) -> bool {
 
 impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
     fn visit_item_mod(&mut self, i: &'ast syn::ItemMod) {
-        if !attrs_are_test(&i.attrs) {
+        if !self.skip(&i.attrs) {
             visit::visit_item_mod(self, i);
         }
     }
     fn visit_item_fn(&mut self, i: &'ast syn::ItemFn) {
-        if attrs_are_test(&i.attrs) {
+        if self.skip(&i.attrs) {
             return;
         }
         self.enter(&i.sig, &i.attrs);
@@ -389,7 +637,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         self.leave();
     }
     fn visit_impl_item_fn(&mut self, i: &'ast syn::ImplItemFn) {
-        if attrs_are_test(&i.attrs) {
+        if self.skip(&i.attrs) {
             return;
         }
         self.enter(&i.sig, &i.attrs);
@@ -398,7 +646,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         self.leave();
     }
     fn visit_trait_item_fn(&mut self, i: &'ast syn::TraitItemFn) {
-        if attrs_are_test(&i.attrs) {
+        if self.skip(&i.attrs) {
             return;
         }
         self.enter(&i.sig, &i.attrs);
@@ -406,6 +654,9 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         self.leave();
     }
     fn visit_item_const(&mut self, i: &'ast syn::ItemConst) {
+        if self.skip(&i.attrs) {
+            return;
+        }
         self.check_units(i.to_token_stream());
         self.check_fee(&i.ident.to_string(), &i.expr);
         for a in &i.attrs {
@@ -417,6 +668,9 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         self.const_depth -= 1;
     }
     fn visit_item_static(&mut self, i: &'ast syn::ItemStatic) {
+        if self.skip(&i.attrs) {
+            return;
+        }
         self.check_units(i.to_token_stream());
         self.check_fee(&i.ident.to_string(), &i.expr);
         for a in &i.attrs {
@@ -428,6 +682,9 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         self.const_depth -= 1;
     }
     fn visit_impl_item_const(&mut self, i: &'ast syn::ImplItemConst) {
+        if self.skip(&i.attrs) {
+            return;
+        }
         self.check_units(i.to_token_stream());
         self.check_fee(&i.ident.to_string(), &i.expr);
         for a in &i.attrs {
@@ -437,6 +694,46 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         self.const_depth += 1;
         self.visit_expr(&i.expr);
         self.const_depth -= 1;
+    }
+    fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        if !self.skip(&i.attrs) {
+            visit::visit_item_impl(self, i);
+        }
+    }
+    fn visit_item_struct(&mut self, i: &'ast syn::ItemStruct) {
+        if !self.skip(&i.attrs) {
+            visit::visit_item_struct(self, i);
+        }
+    }
+    fn visit_item_enum(&mut self, i: &'ast syn::ItemEnum) {
+        if !self.skip(&i.attrs) {
+            visit::visit_item_enum(self, i);
+        }
+    }
+    fn visit_item_type(&mut self, i: &'ast syn::ItemType) {
+        if !self.skip(&i.attrs) {
+            visit::visit_item_type(self, i);
+        }
+    }
+    fn visit_item_trait(&mut self, i: &'ast syn::ItemTrait) {
+        if !self.skip(&i.attrs) {
+            visit::visit_item_trait(self, i);
+        }
+    }
+    fn visit_item_union(&mut self, i: &'ast syn::ItemUnion) {
+        if !self.skip(&i.attrs) {
+            visit::visit_item_union(self, i);
+        }
+    }
+    fn visit_item_use(&mut self, i: &'ast syn::ItemUse) {
+        if !self.skip(&i.attrs) {
+            visit::visit_item_use(self, i);
+        }
+    }
+    fn visit_impl_item_type(&mut self, i: &'ast syn::ImplItemType) {
+        if !self.skip(&i.attrs) {
+            visit::visit_impl_item_type(self, i);
+        }
     }
     fn visit_local(&mut self, i: &'ast syn::Local) {
         if let Some(init) = &i.init {
@@ -448,7 +745,40 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
                 self.check_fee(&id.ident.to_string(), &init.expr);
             }
         }
-        visit::visit_local(self, i);
+        for a in &i.attrs {
+            self.visit_attribute(a);
+        }
+        self.visit_pat(&i.pat);
+        if let Some(init) = &i.init {
+            let ids: Vec<usize> = self.new_bind(pat_idents(&i.pat), pat_addr_vars(&i.pat), &init.expr).into_iter().collect();
+            self.push_binds(&ids);
+            self.visit_expr(&init.expr);
+            self.pop_binds(ids.len());
+            if let Some((_, d)) = &init.diverge {
+                self.visit_expr(d);
+            }
+        }
+    }
+    fn visit_expr_let(&mut self, i: &'ast syn::ExprLet) {
+        let ids: Vec<usize> = self.new_bind(pat_idents(&i.pat), pat_addr_vars(&i.pat), &i.expr).into_iter().collect();
+        self.push_binds(&ids);
+        self.visit_expr(&i.expr);
+        self.pop_binds(ids.len());
+        self.visit_pat(&i.pat);
+    }
+    fn visit_expr_match(&mut self, i: &'ast syn::ExprMatch) {
+        let mut ids = vec![];
+        for arm in &i.arms {
+            if let Some(b) = self.new_bind(pat_idents(&arm.pat), pat_addr_vars(&arm.pat), &i.expr) {
+                ids.push(b);
+            }
+        }
+        self.push_binds(&ids);
+        self.visit_expr(&i.expr);
+        self.pop_binds(ids.len());
+        for arm in &i.arms {
+            self.visit_arm(arm);
+        }
     }
     fn visit_field_value(&mut self, i: &'ast syn::FieldValue) {
         if let syn::Member::Named(n) = &i.member {
@@ -478,7 +808,8 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
                 let (line, col) = pos(seg.ident.span());
                 let name = seg.ident.to_string();
                 if let Some(f) = self.stack.last_mut() {
-                    f.calls.push(Call { name, line, col });
+                    let binds = f.active_binds.clone();
+                    f.calls.push(Call { name, line, col, binds });
                 }
             }
         }
@@ -487,21 +818,49 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
     fn visit_expr_method_call(&mut self, i: &'ast syn::ExprMethodCall) {
         let (line, col) = pos(i.method.span());
         let name = i.method.to_string();
-        if matches!(name.as_str(), "eq" | "ne") && (mentions_address(&i.receiver) || i.args.iter().any(mentions_address)) {
-            if let Some(f) = self.stack.last_mut() {
-                f.compares_address = true;
+        if matches!(name.as_str(), "eq" | "ne") {
+            if mentions_address(&i.receiver) || i.args.iter().any(mentions_address) {
+                if let Some(f) = self.stack.last_mut() {
+                    f.compares_address = true;
+                }
+            }
+            if let Some(arg) = i.args.first() {
+                self.record_cmp(&i.receiver, arg);
             }
         }
         if let Some(f) = self.stack.last_mut() {
-            f.calls.push(Call { name, line, col });
+            let binds = f.active_binds.clone();
+            f.calls.push(Call { name, line, col, binds });
         }
-        visit::visit_expr_method_call(self, i);
+        // closure parameters of `recv.map(|x| ..)` hold (parts of) whatever `recv` produced
+        let mut params: Vec<String> = vec![];
+        for a in &i.args {
+            if let syn::Expr::Closure(c) = a {
+                for p in &c.inputs {
+                    params.extend(pat_idents(p));
+                }
+            }
+        }
+        if params.is_empty() {
+            visit::visit_expr_method_call(self, i);
+        } else {
+            let ids: Vec<usize> = self.new_bind(params, vec![], &i.receiver).into_iter().collect();
+            self.push_binds(&ids);
+            self.visit_expr(&i.receiver);
+            self.pop_binds(ids.len());
+            for a in &i.args {
+                self.visit_expr(a);
+            }
+        }
     }
     fn visit_expr_binary(&mut self, i: &'ast syn::ExprBinary) {
         if matches!(i.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_)) && (mentions_address(&i.left) || mentions_address(&i.right)) {
             if let Some(f) = self.stack.last_mut() {
                 f.compares_address = true;
             }
+        }
+        if matches!(i.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_)) {
+            self.record_cmp(&i.left, &i.right);
         }
         visit::visit_expr_binary(self, i);
     }
@@ -524,8 +883,8 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
                 f.mentions_did_path = true;
             }
         }
-        if looks_like_grpc_path(&s) && !WHITELIST.contains(&s.as_str()) {
-            self.push_me002(i.span(), &s);
+        if looks_like_grpc_path(&s) {
+            self.check_path(i.span(), &s);
         }
     }
     fn visit_expr_struct(&mut self, i: &'ast syn::ExprStruct) {
@@ -542,7 +901,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
                         "Stargate/gRPC query path is not a compile-time constant, so it cannot be checked against the 3-entry ME whitelist.".into(),
                         "Use a string constant that is one of the three whitelisted paths.",
                     ),
-                    Some(s) if !WHITELIST.contains(&s.as_str()) && !looks_like_grpc_path(&s) => self.push_me002(syn::spanned::Spanned::span(&f.expr), &s),
+                    Some(s) if !looks_like_grpc_path(&s) => self.push_me002(syn::spanned::Spanned::span(&f.expr), &s),
                     _ => {}
                 }
             }
@@ -623,6 +982,16 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
         let toks = macro_tokens(m);
         let mname = m.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        if matches!(mname.as_str(), "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne" | "assert" | "debug_assert" | "ensure" | "require" | "ensure_eq" | "ensure_ne") {
+            if let Ok(args) = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+                if matches!(mname.as_str(), "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne" | "ensure_eq" | "ensure_ne") && args.len() >= 2 {
+                    self.record_cmp(&args[0], &args[1]);
+                }
+                for e in &args {
+                    self.visit_expr(e);
+                }
+            }
+        }
         let has_addr = toks.iter().enumerate().any(|(k, t)| t.is_ident && t.text == "address" && !(k >= 2 && toks[k - 1].text == "." && toks[k - 2].text == "contract"));
         if has_addr {
             let eq_macro = matches!(mname.as_str(), "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne");
@@ -642,8 +1011,8 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
                             f.mentions_did_path = true;
                         }
                     }
-                    if looks_like_grpc_path(&v) && !WHITELIST.contains(&v.as_str()) {
-                        self.push_me002(t.span, &v);
+                    if looks_like_grpc_path(&v) {
+                        self.check_path(t.span, &v);
                     }
                 }
             }
@@ -653,6 +1022,33 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
 }
 
 impl Scanner<'_> {
+    /// ME002 decision for one static path, depending on which me-hub version the contract targets.
+    fn check_path(&mut self, span: Span, path: &str) {
+        if WHITELIST_COMMON.contains(&path) {
+            return;
+        }
+        let (old, new) = (path == PATH_OLD_ONLY, path == PATH_NEW_ONLY);
+        match (old, new, self.hub) {
+            (true, _, MeHub::V2019) | (_, true, MeHub::V2020) => {}
+            (true, _, MeHub::Both) => self.push_version(span, path, "v2.0.19 and earlier (the testnet runs v2.0.18-8 today)", "v2.0.20 and later (removed; the replacement is /metaearth.wstaking.Query/FixedDepositForSctPrompt)", "/metaearth.wstaking.Query/FixedDepositForSctPrompt once v2.0.20 is live"),
+            (_, true, MeHub::Both) => self.push_version(span, path, "v2.0.20 and later (the testnet runs v2.0.18-8 until governance upgrades it)", "v2.0.19 and earlier (not on the whitelist, so the query fails today)", "/metaearth.wstaking.Query/FixedDeposit until the chain is upgraded"),
+            (true, _, MeHub::V2020) | (_, true, MeHub::V2019) => self.push_me002(span, path),
+            _ => self.push_me002(span, path),
+        }
+    }
+
+    fn push_version(&mut self, span: Span, path: &str, valid: &str, invalid: &str, other: &str) {
+        self.push(
+            "ME002",
+            Severity::Medium,
+            Confidence::High,
+            span,
+            "Stargate path is only valid on one me-hub version",
+            format!("`{path}` is accepted on me-hub {valid}, but not on {invalid}. {WHITELIST_TEXT}."),
+            &format!("Pick the chain version you deploy to (me-lint --me-hub-version 2.0.19|2.0.20). To work on both, make the path configurable at instantiate/migrate, or fall back to {other}; the response type is QueryGetFixedDepositResponse in both."),
+        );
+    }
+
     fn push_me002(&mut self, span: Span, path: &str) {
         self.push(
             "ME002",
@@ -660,7 +1056,7 @@ impl Scanner<'_> {
             Confidence::High,
             span,
             "Stargate/gRPC path outside the ME whitelist",
-            format!("`{path}` is not accepted: ME (wasmd v0.43.0 AcceptListStargateQuerier) only allows /metaearth.did.Query/Did, /metaearth.wstaking.Query/FixedDeposit and /metaearth.wstaking.Query/Region. The query fails at runtime."),
+            format!("`{path}` is not accepted on the targeted me-hub version, so the query fails at runtime. {WHITELIST_TEXT}."),
             "Use a whitelisted path, or query through a CosmWasm built-in (bank/staking) QueryRequest variant, or pass the data in through the message instead.",
         );
     }

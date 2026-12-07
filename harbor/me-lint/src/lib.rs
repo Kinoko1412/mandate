@@ -6,10 +6,10 @@ mod model;
 mod scan;
 mod wasm;
 
-pub use model::{Confidence, Finding, Options, Report, RuleInfo, Severity, RULES, rule_info};
+pub use model::{Confidence, Finding, MeHub, Options, Report, RuleInfo, Severity, RULES, rule_info};
 pub use wasm::{FloatHit, scan_wasm_bytes};
 
-use scan::{FnFacts, Scanner, collect_consts};
+use scan::{Cmp, FnFacts, Operand, Scanner, collect_consts};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,11 +22,15 @@ enum CrateKind {
     NotCosmwasm,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct CrateInfo {
     kind: CrateKind,
     /// Crate name or path (inside the lint target) says test/mock: findings are downgraded to info.
     testish: bool,
+    /// Depends on cw-multi-test in [dependencies] (not dev): a test harness, even if it has entry points.
+    harness: bool,
+    /// Crate directory relative to the lint target (for the `dropped` report).
+    rel: String,
 }
 
 fn any_rs_contains(dir: &Path, needle: &str, depth: usize) -> bool {
@@ -63,7 +67,7 @@ fn is_testish(words_src: &str) -> bool {
 /// No manifest (loose files, fixtures) counts as contract.
 fn crate_kind(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, CrateInfo>) -> CrateInfo {
     if let Some(k) = cache.get(dir) {
-        return *k;
+        return k.clone();
     }
     let k = match fs::read_to_string(dir.join("Cargo.toml")) {
         Ok(t) if t.contains("[package]") => {
@@ -83,15 +87,54 @@ fn crate_kind(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, CrateInfo>) -
                         .any(|d| deps.lines().any(|ln| (ln.starts_with(&format!("{d} ")) || ln.starts_with(&format!("{d}=")) || ln.starts_with(&format!("{d}."))) && !ln.contains("optional")));
                 if offchain { CrateKind::NotCosmwasm } else { CrateKind::Library }
             };
-            CrateInfo { kind, testish }
+            let harness = t.split("[dev-dependencies]").next().map(|d| d.contains("cw-multi-test") || d.contains("cw_multi_test")).unwrap_or(false);
+            CrateInfo { kind, testish, harness, rel: rel_dir.replace('\\', "/") }
         }
         _ => match dir.parent() {
             Some(par) if dir != top && par.starts_with(top) => crate_kind(par, top, cache),
-            _ => CrateInfo { kind: CrateKind::Contract, testish: false },
+            _ => CrateInfo { kind: CrateKind::Contract, testish: false, harness: false, rel: String::new() },
         },
     };
-    cache.insert(dir.to_path_buf(), k);
+    cache.insert(dir.to_path_buf(), k.clone());
     k
+}
+
+fn has_placeholder_outside_strings(src: &str) -> bool {
+    let mut out = String::with_capacity(src.len());
+    let (mut in_str, mut esc) = (false, false);
+    for ch in src.chars() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+        } else {
+            out.push(ch);
+        }
+    }
+    out.contains("{{") || out.contains("{%")
+}
+
+/// A file that failed to parse is a cargo-generate style template when a `cargo-generate.toml` sits in one of its
+/// ancestor directories (inside the target) or it has `{{..}}` / `{% .. %}` placeholders outside string literals.
+fn is_template(p: &Path, top: &Path, src: &str) -> bool {
+    let base = if top.is_file() { top.parent().unwrap_or(top) } else { top };
+    let mut d = p.parent();
+    while let Some(dir) = d {
+        if dir.join("cargo-generate.toml").exists() {
+            return true;
+        }
+        if dir == base {
+            break;
+        }
+        d = dir.parent();
+    }
+    has_placeholder_outside_strings(src)
 }
 
 const MAX_FILES: usize = 2000;
@@ -147,6 +190,7 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     }
 
     let mut parse_errors = vec![];
+    let mut skipped_templates: Vec<String> = vec![];
     let mut parsed: Vec<(String, PathBuf, syn::File)> = vec![];
     for p in &rs {
         if fs::metadata(p).map(|m| m.len() > MAX_FILE_BYTES).unwrap_or(true) {
@@ -156,7 +200,13 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
         let src = fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
         match syn::parse_file(&src) {
             Ok(f) => parsed.push((rel(target, p), p.clone(), f)),
-            Err(e) => parse_errors.push(format!("{}: {e}", rel(target, p))),
+            Err(e) => {
+                if is_template(p, target, &src) {
+                    skipped_templates.push(rel(target, p));
+                } else {
+                    parse_errors.push(format!("{}: {e}", rel(target, p)));
+                }
+            }
         }
     }
 
@@ -208,19 +258,16 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
         collect_consts(f, &mut consts);
     }
 
+    let mut cfg_test_items = 0usize;
     let mut findings: Vec<Finding> = vec![];
     let mut facts: Vec<FnFacts> = vec![];
     for (name, _, f) in &parsed {
-        let mut sc = Scanner::new(name, &consts, scan::file_mentions_mec(f));
+        let mut sc = Scanner::new(name, &consts, scan::file_mentions_mec(f), opts.me_hub);
         sc.visit_file(f);
-        let info = kinds.get(name).copied().unwrap_or(CrateInfo { kind: CrateKind::Contract, testish: false });
+        let info = kinds.get(name).cloned().unwrap_or(CrateInfo { kind: CrateKind::Contract, testish: false, harness: false, rel: String::new() });
         let lib = info.kind == CrateKind::Library;
         for mut fi in std::mem::take(&mut sc.out) {
-            if info.testish && fi.rule != "ME001" {
-                fi.severity = Severity::Info;
-                fi.confidence = Confidence::Low;
-                fi.message.push_str(" [test/mock crate: not part of a deployed contract]");
-            } else if lib && fi.rule != "ME001" {
+            if lib && fi.rule != "ME001" {
                 // Library crates only matter if linked into a contract wasm: drop weak guesses, downgrade the rest.
                 if fi.confidence == Confidence::Low && (fi.rule == "ME002" || fi.rule == "ME003") {
                     continue;
@@ -235,9 +282,40 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
             }
             findings.push(fi);
         }
+        cfg_test_items += sc.cfg_dropped;
         facts.append(&mut sc.facts);
     }
+    for f in facts.iter_mut() {
+        derive_compares(f);
+    }
     findings.extend(me001(&facts));
+
+    // Test/mock crates: dropped (counted in `dropped`), unless the crate is a real contract (cdylib + entry_point)
+    // or --include-test-crates is set, in which case non-ME001 findings are kept at info level.
+    let mut dropped_by_crate: BTreeMap<String, usize> = BTreeMap::new();
+    let mut kept: Vec<Finding> = Vec::with_capacity(findings.len());
+    for mut fi in findings {
+        let info = kinds.get(&fi.file).cloned();
+        match info {
+            Some(ci) if ci.testish => {
+                if (ci.kind == CrateKind::Contract && !ci.harness) || opts.include_test_crates {
+                    if fi.rule != "ME001" {
+                        fi.severity = Severity::Info;
+                        fi.confidence = Confidence::Low;
+                        fi.message.push_str(" [test/mock-named crate]");
+                    }
+                    if ci.kind == CrateKind::Contract && !ci.harness {
+                        *dropped_by_crate.entry(format!("{} (kept at info: has entry_point)", ci.rel)).or_insert(0) += 0;
+                    }
+                    kept.push(fi);
+                } else {
+                    *dropped_by_crate.entry(ci.rel.clone()).or_insert(0) += 1;
+                }
+            }
+            _ => kept.push(fi),
+        }
+    }
+    let mut findings = kept;
 
     let mut wasm_scanned = vec![];
     if opts.scan_wasm {
@@ -261,6 +339,7 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
                     title: "Floating-point risk (wasmvm 1.4.1 rejects floats)",
                     message: format!("wasm contains {} float operator(s), first `{}` in code body #{}. ME runs wasmvm 1.4.1 (CosmWasm < 1.5), which rejects floats at store time, although a recent cosmwasm-check reports this wasm as valid.", h.count, h.first_op, h.first_body),
                     suggestion: "Remove f32/f64 and serde untagged/flatten/deserialize_any from the contract, rebuild with cosmwasm/optimizer, and re-run me-lint on artifacts/.".into(),
+                    mitigation: None,
                 }),
                 Ok(None) => {}
                 Err(e) => parse_errors.push(format!("{name}: wasm parse error: {e}")),
@@ -284,6 +363,8 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
         files_scanned: parsed.len(),
         wasm_scanned,
         parse_errors,
+        skipped_templates,
+        dropped: model::Dropped { test_crates: dropped_by_crate.into_iter().map(|(path, findings_dropped)| model::DroppedCrate { path, findings_dropped }).collect(), cfg_test_items, cfg_test_module_files: excluded_test_modules },
         findings,
         summary,
     })
@@ -336,6 +417,84 @@ fn reachability(facts: &[FnFacts]) -> (HashSet<String>, HashSet<String>, bool) {
     (gate, display, !entries.is_empty())
 }
 
+/// Taint closure of a binding inside one function: names that hold (a part of) the DID record obtained at `start`,
+/// and names that hold an address copied out of it.
+/// A function that queries the DID record itself (raw query, typed response) and compares an address taken from a
+/// *local* record variable (`let returned = info.address..; if returned != queried`) verifies it. v3 only saw a literal
+/// `.address` inside the comparison. Message/parameter fields are not locals, so `from.address == to.address` does not count.
+fn derive_compares(f: &mut FnFacts) {
+    if !f.mentions_did_path || f.compares_address {
+        return;
+    }
+    let locals: HashSet<String> = f.binds.iter().flat_map(|b| b.vars.iter().cloned()).collect();
+    let is_local_root = |r: &String| locals.contains(r) && r != "env" && r != "_env";
+    let mut ad: HashSet<String> = HashSet::new();
+    loop {
+        let mut grew = false;
+        for b in &f.binds {
+            let seeds = b.addr_roots.iter().any(is_local_root) || b.mentions.iter().any(|m| ad.contains(m)) || b.vars.iter().any(|v| ad.contains(v));
+            if seeds || !b.addr_vars.is_empty() {
+                for v in b.vars.iter().chain(b.addr_vars.iter()) {
+                    grew |= ad.insert(v.clone());
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let side = |o: &Operand| o.addr_roots.iter().any(is_local_root) || o.bare.as_ref().map(|x| ad.contains(x)).unwrap_or(false);
+    let ok = f.cmps.iter().any(|Cmp { a, b }| (side(a) && !b.is_lit) || (side(b) && !a.is_lit));
+    if ok {
+        f.compares_address = true;
+    }
+}
+
+fn taint(f: &FnFacts, start: usize) -> (HashSet<String>, HashSet<String>) {
+    let mut t: HashSet<String> = f.binds[start].vars.iter().cloned().collect();
+    let mut ad: HashSet<String> = f.binds[start].addr_vars.iter().cloned().collect();
+    loop {
+        let mut grew = false;
+        for (i, b) in f.binds.iter().enumerate() {
+            if i == start {
+                continue;
+            }
+            if b.mentions.iter().any(|m| t.contains(m)) {
+                for v in &b.vars {
+                    grew |= t.insert(v.clone());
+                }
+                for v in &b.addr_vars {
+                    grew |= ad.insert(v.clone());
+                }
+                if b.addr_roots.iter().any(|r| t.contains(r)) {
+                    for v in &b.vars {
+                        grew |= ad.insert(v.clone());
+                    }
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    (t, ad)
+}
+
+fn side_is_record_address(o: &Operand, t: &HashSet<String>, ad: &HashSet<String>) -> bool {
+    o.addr_roots.iter().any(|r| t.contains(r)) || o.bare.as_ref().map(|b| ad.contains(b)).unwrap_or(false)
+}
+
+fn other_side_ok(o: &Operand, t: &HashSet<String>) -> bool {
+    !o.is_lit && !o.idents.iter().any(|i| t.contains(i)) && !o.addr_roots.iter().any(|r| t.contains(r))
+}
+
+/// Is the DID record bound at `bind` compared (`.address` of the record against a non-literal that is not the
+/// record itself) anywhere in the function?
+fn bind_verified(f: &FnFacts, bind: usize) -> bool {
+    let (t, ad) = taint(f, bind);
+    f.cmps.iter().any(|Cmp { a, b }| (side_is_record_address(a, &t, &ad) && other_side_ok(b, &t)) || (side_is_record_address(b, &t, &ad) && other_side_ok(a, &t)))
+}
+
 /// ME001: a function that queries /metaearth.did.Query/Did is a "wrapper". A wrapper that never compares a
 /// `.address` field is unsafe, and every caller that does not compare either is reported at the call site.
 /// Severity follows the call path: reachable from execute/instantiate/migrate/sudo/reply = approval gate (high);
@@ -355,10 +514,13 @@ fn me001(facts: &[FnFacts]) -> Vec<Finding> {
     let mut out = vec![];
     let mut called: HashSet<&str> = HashSet::new();
     for f in facts {
-        let verified = f.compares_address || f.calls.iter().any(|c| verifiers.contains(c.name.as_str()));
+        let calls_verifier = f.calls.iter().any(|c| verifiers.contains(c.name.as_str()));
         for c in &f.calls {
             if unsafe_wrappers.contains(c.name.as_str()) && c.name != f.name {
                 called.insert(c.name.as_str());
+                // Traced call (value bound to a variable): the record must be compared. Untraceable call (inline use):
+                // fall back to the function-level "some .address comparison exists" flag.
+                let verified = calls_verifier || if c.binds.is_empty() { f.compares_address } else { c.binds.iter().any(|b| bind_verified(f, *b)) };
                 if !verified {
                     let (severity, confidence, role) = if gate.contains(&f.name) {
                         (Severity::High, Confidence::High, "APPROVAL GATE: reachable from an execute/instantiate/migrate/sudo/reply entry point, so a wrong record can let a payment or state change through.")
@@ -378,6 +540,7 @@ fn me001(facts: &[FnFacts]) -> Vec<Finding> {
                         title: "DID address not compared with queried address",
                         message: format!("`{}` uses the result of the DID query `{}` (/metaearth.did.Query/Did) without comparing `info.address` to the address it queried. If the DID was re-issued, the record returned for address A can belong to address B, so ACTIVE / KYC data is read from the wrong account. {role}", f.name, c.name),
                         suggestion: format!("After the query add `if info.address != <queried address> {{ return Err(...) }}` (compare the same string you passed in), or make `{}` return an error itself when they differ (one fix covers every call site). Note sub-accounts are not found by the Did query, so reject them explicitly.", c.name),
+                        mitigation: None,
                     });
                 }
             }
@@ -396,6 +559,7 @@ fn me001(facts: &[FnFacts]) -> Vec<Finding> {
                 title: "DID address not compared with queried address",
                 message: format!("`{}` queries /metaearth.did.Query/Did and returns the record without comparing `info.address` to the queried address, and no caller in this crate compares either.", f.name),
                 suggestion: "Compare the returned `address` with the queried address inside this function and return an error on mismatch.".into(),
+                mitigation: None,
             });
         }
     }

@@ -98,7 +98,7 @@ fn me005_ok() {
 }
 #[test]
 fn allow_suppresses_rule() {
-    let o = Options { allow: vec!["ME001".into()], scan_wasm: true };
+    let o = Options { allow: vec!["ME001".into()], scan_wasm: true, include_test_crates: false, me_hub: me_lint::MeHub::Both };
     assert!(lint_path(&root().join("tests/fixtures/me001_bad"), &o).unwrap().findings.is_empty());
 }
 
@@ -162,6 +162,17 @@ const SYNTHETIC: &[(&str, Option<&str>)] = &[
     ("s08_wrong_party_unrelated_address_bad", Some("ME001")),
     ("s09_query_and_execute_bad", Some("ME001")),
     ("s10_helper_verifies_ok", None),
+    ("s08a_unrelated_struct_address_bad", Some("ME001")),
+    ("s08b_alias_contract_bad", Some("ME001")),
+    ("s08c_two_queries_one_verified_bad", Some("ME001")),
+    ("s08d_msg_fields_compare_bad", Some("ME001")),
+    ("s08e_self_did_compare_ok", None),
+    ("s08f_closure_param_ok", None),
+    ("s08g_if_let_ok", None),
+    ("s08h_destructure_ok", None),
+    ("s08i_inline_local_compare_ok", None),
+    ("s08j_record_address_field_ok", None),
+    ("s08k_param_fields_compared_bad", Some("ME001")),
     ("s11_mec_1e6_bad", Some("ME004")),
     ("s12_mec_1e8_ok", None),
     ("s13_unrelated_million_ok", None),
@@ -217,7 +228,83 @@ fn cdylib_without_entry_point_and_offchain_deps_is_skipped() {
     assert!(r.findings.is_empty() && r.files_scanned == 0, "{:?}", r.findings);
 }
 #[test]
-fn test_named_crate_is_downgraded_to_info() {
+fn test_named_crate_is_dropped_and_counted() {
     let r = fixture("test_crate");
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+    assert_eq!(r.dropped.test_crates.len(), 1);
+    assert!(r.dropped.test_crates[0].findings_dropped >= 1);
+}
+#[test]
+fn test_crate_me001_is_dropped_too() {
+    let r = fixture("test_crate_me001_dropped");
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+    assert_eq!(r.dropped.test_crates.len(), 1);
+}
+#[test]
+fn test_named_real_contract_is_kept_at_info() {
+    let r = fixture("test_named_real_contract_kept");
     assert!(!r.findings.is_empty() && r.findings.iter().all(|f| f.severity == me_lint::Severity::Info), "{:?}", r.findings);
+}
+#[test]
+fn include_test_crates_flag_keeps_info() {
+    let o = Options { include_test_crates: true, ..Options::default() };
+    let r = lint_path(&root().join("tests/fixtures/test_crate"), &o).unwrap();
+    assert!(!r.findings.is_empty() && r.findings.iter().all(|f| f.severity == me_lint::Severity::Info));
+    assert!(r.dropped.test_crates.is_empty());
+}
+#[test]
+fn cfg_test_impl_and_items_are_skipped() {
+    for n in ["cfg_test_impl", "cfg_test_items", "cfg_all_test_notify"] {
+        let r = fixture(n);
+        assert!(r.findings.is_empty(), "{n}: {:?}", r.findings);
+        assert!(r.dropped.cfg_test_items >= 1, "{n}");
+    }
+}
+#[test]
+fn non_test_cfg_predicates_are_kept() {
+    for n in ["cfg_any_test_feature_kept", "cfg_not_test_kept", "cfg_feature_testing_kept"] {
+        assert!(fixture(n).has_rule("ME003"), "{n}");
+    }
+}
+#[test]
+fn templates_are_not_parse_errors() {
+    for n in ["template_placeholder", "template_liquid_tag"] {
+        let r = fixture(n);
+        assert!(r.parse_errors.iter().all(|e| e.starts_with("note:")) && r.skipped_templates.len() == 1, "{n}: {:?} {:?}", r.parse_errors, r.skipped_templates);
+    }
+    let r = fixture("real_parse_error_with_format_braces");
+    assert_eq!(r.parse_errors.len(), 1);
+    assert!(r.skipped_templates.is_empty());
+}
+
+fn with_hub(name: &str, hub: me_lint::MeHub) -> Report {
+    let o = Options { me_hub: hub, ..Options::default() };
+    lint_path(&root().join("tests/fixtures").join(name), &o).unwrap()
+}
+fn sev_list(r: &Report) -> Vec<me_lint::Severity> {
+    r.findings.iter().filter(|f| f.rule == "ME002").map(|f| f.severity).collect()
+}
+
+#[test]
+fn me002_old_path_depends_on_hub_version() {
+    use me_lint::{MeHub::*, Severity::*};
+    assert_eq!(sev_list(&with_hub("me002_hub_old", Both)), vec![Medium]);
+    assert!(sev_list(&with_hub("me002_hub_old", V2019)).is_empty());
+    assert_eq!(sev_list(&with_hub("me002_hub_old", V2020)), vec![High]);
+    let m = &with_hub("me002_hub_old", Both).findings[0].message;
+    assert!(m.contains("v2.0.19") && m.contains("v2.0.20") && m.contains("FixedDepositForSctPrompt"), "{m}");
+}
+#[test]
+fn me002_new_path_depends_on_hub_version() {
+    use me_lint::{MeHub::*, Severity::*};
+    assert_eq!(sev_list(&with_hub("me002_hub_new", Both)), vec![Medium]);
+    assert_eq!(sev_list(&with_hub("me002_hub_new", V2019)), vec![High]);
+    assert!(sev_list(&with_hub("me002_hub_new", V2020)).is_empty());
+}
+#[test]
+fn me002_both_paths_in_one_contract() {
+    use me_lint::{MeHub::*, Severity::*};
+    assert_eq!(sev_list(&with_hub("me002_hub_both", Both)), vec![Medium, Medium]);
+    assert_eq!(sev_list(&with_hub("me002_hub_both", V2019)), vec![High]);
+    assert_eq!(sev_list(&with_hub("me002_hub_both", V2020)), vec![High]);
 }

@@ -8,5 +8,5 @@ KEYARGS=""
 if [ -n "$KEYS" ]; then KEYARGS="-v $KEYS:/keys.json:ro"; fi
 MSYS_NO_PATHCONV=1 docker run --rm -i --name "${CONTAINER_NAME:-harbor-build}" \
   -v "$HERE:/src" -v "${TARGET_VOL:-harbor-target}:/src/target" -v "${REGISTRY_VOL:-harbor-cargo-registry}:/usr/local/cargo/registry" \
-  $KEYARGS $EXTRA_MOUNTS -e ME_KEYS_FILE -e ME_KEY_ROLE -e ME_MNEMONIC -e ME_REST_URL -e ME_CHAIN_ID -e ME_LINT_ROOTS \
+  $KEYARGS $EXTRA_MOUNTS -e ME_KEYS_FILE -e ME_KEY_ROLE -e ME_MNEMONIC -e ME_REST_URL -e ME_CHAIN_ID -e ME_LINT_ROOTS -e CARGO_BUILD_JOBS \
   -w /src rust:1-slim-bookworm sh -c "$*"

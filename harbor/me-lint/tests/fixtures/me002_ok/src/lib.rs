@@ -8,6 +8,6 @@ pub fn region(q: &QuerierWrapper, data: Binary) -> StdResult<Binary> {
 }
 
 pub fn deposit(q: &QuerierWrapper, data: Binary) -> StdResult<Binary> {
-    let req: QueryRequest = QueryRequest::Stargate { path: "/metaearth.wstaking.Query/FixedDeposit".to_string(), data };
+    let req: QueryRequest = QueryRequest::Stargate { path: "/metaearth.wstaking.Query/Region".to_string(), data };
     q.query(&req)
 }

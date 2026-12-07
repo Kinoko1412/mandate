@@ -2,7 +2,7 @@ use me_lint::{Options, Severity, format_human, lint_path, RULES};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: me-lint [--format human|json] [--fail-on info|low|medium|high|none] [--allow ME005,..] [--no-wasm] <path>\n       me-lint --list-rules\nexit: 0 clean (or below --fail-on), 1 findings at/above --fail-on (default high), 2 usage or I/O error";
+const USAGE: &str = "usage: me-lint [--format human|json] [--fail-on info|low|medium|high|none] [--allow ME005,..] [--no-wasm] [--include-test-crates] [--me-hub-version both|2.0.19|2.0.20] <path>\n       me-lint --list-rules\nexit: 0 clean (or below --fail-on), 1 findings at/above --fail-on (default high), 2 usage or I/O error";
 
 fn main() -> ExitCode {
     let mut format = "human".to_string();
@@ -19,6 +19,17 @@ fn main() -> ExitCode {
             }
             "--allow" => opts.allow.extend(args.next().unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
             "--no-wasm" => opts.scan_wasm = false,
+            "--include-test-crates" => opts.include_test_crates = true,
+            "--me-hub-version" => {
+                let v = args.next().unwrap_or_default();
+                match me_lint::MeHub::parse(&v) {
+                    Some(h) => opts.me_hub = h,
+                    None => {
+                        eprintln!("{USAGE}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             "--list-rules" => {
                 for r in RULES {
                     println!("{}  {:<6}  {}\n       {}", r.code, r.severity.label(), r.title, r.summary);

@@ -35,6 +35,8 @@ struct HashArgs {
 struct LintArgs {
     /// Path to a CosmWasm contract crate (directory), a .rs file or a .wasm file. Must be inside the server's allowed roots (ME_LINT_ROOTS).
     path: String,
+    /// me-hub version the Stargate whitelist is checked against: "both" (default), "2.0.19" (or any version below 2.0.20) or "2.0.20".
+    me_hub_version: Option<String>,
 }
 
 #[derive(Clone)]
@@ -90,7 +92,14 @@ impl Harbor {
             Ok(p) => p,
             Err(e) => return fail(e),
         };
-        match tokio::task::spawn_blocking(move || me_lint::lint_path(&path, &me_lint::Options::default())).await {
+        let mut opts = me_lint::Options::default();
+        if let Some(v) = &a.me_hub_version {
+            match me_lint::MeHub::parse(v) {
+                Some(h) => opts.me_hub = h,
+                None => return fail(format!("refused: unknown me_hub_version '{v}' (use both, 2.0.19 or 2.0.20)")),
+            }
+        }
+        match tokio::task::spawn_blocking(move || me_lint::lint_path(&path, &opts)).await {
             Ok(Ok(report)) => match serde_json::to_value(&report) {
                 Ok(v) => ok_json(v),
                 Err(e) => fail(e),

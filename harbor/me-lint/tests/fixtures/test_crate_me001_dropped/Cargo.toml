@@ -1,0 +1,6 @@
+[package]
+name = "fx-test-helpers"
+version = "0.1.0"
+
+[dependencies]
+cosmwasm-std = "1.5"

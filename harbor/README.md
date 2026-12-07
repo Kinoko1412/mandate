@@ -90,7 +90,7 @@ Smoke test over stdio (initialize, tools/list, three tool calls):
 - ME ID lookups verify `info.address` equals the queried address (exact match); otherwise `Error::DidAddressMismatch` (a re-issued DID number may leave a stale address index entry).
 - ME ID: `GET /metaearth/did/did?address=` returns `{"info":{did,status,regionId,kycLevel,sub_account,...}}`;
   an address without ME ID gives HTTP 500 "DID not found". Sub-accounts: `/metaearth/kyc/QuerySubAccountDidResponse?sub_account=` (off-chain only).
-  Contracts may only use the Stargate queries `did.Did`, `wstaking.FixedDeposit`, `wstaking.Region`.
+  Contracts may only use the Stargate queries `did.Did`, `wstaking.Region`, and `wstaking.FixedDeposit` (up to me-hub v2.0.19) or `wstaking.FixedDepositForSctPrompt` (from v2.0.20; same response type).
 
 ## Security
 
@@ -122,7 +122,7 @@ Each finding has rule code, severity, confidence, `file:line:col`, symbol, messa
 | code | severity | checks | fix |
 |---|---|---|---|
 | ME001 | high / medium | A function queries `/metaearth.did.Query/Did` (directly or through a wrapper) and neither it nor the caller compares the returned `info.address` with the queried address. A re-issued DID can return another address's record. Reported at the call site; severity follows the call path: reachable from `execute`/`instantiate`/`migrate`/`sudo`/`reply` = approval gate (high), only from `query` = display only (medium), untraceable = high with lower confidence. Sub-accounts are not found by this query. | Compare `info.address` with the queried address and reject on mismatch. |
-| ME002 | high | Stargate/gRPC path other than `/metaearth.did.Query/Did`, `/metaearth.wstaking.Query/FixedDeposit`, `/metaearth.wstaking.Query/Region` (the only 3 in me-hub `wasm_me_query.go`); a non-constant path is reported with low confidence. | Use a whitelisted path or built-in query. |
+| ME002 | high | Stargate/gRPC path outside the me-hub whitelist (`wasm_me_query.go`, v2.0.20): `Did` and `Region` always; `FixedDeposit` only up to v2.0.19; `FixedDepositForSctPrompt` only from v2.0.20. By default both versions are checked and a path valid on one version only is MEDIUM with both situations explained; `--me-hub-version 2.0.19\|2.0.20` (MCP `me_hub_version`) picks one. A non-constant path is reported with low confidence. | Use a whitelisted path or built-in query. |
 | ME003 | high / medium | `f32`/`f64`, float literals, serde `untagged` / `flatten` / `deserialize_any` (these pull in float code), or float opcodes in `artifacts/*.wasm`. wasmvm 1.4.1 (CosmWasm < 1.5) rejects floats, while a recent `cosmwasm-check` still says OK. | Integer/`Decimal` math, typed structs, re-check the built wasm. |
 | ME004 | medium | `1_000_000`, `1e6`, `pow(6)` or `decimals = 6` in an item that also mentions mec/umec. MEC has 8 decimals (1 MEC = 1e8 umec). | Use `100_000_000`. |
 | ME005 | medium, low confidence | Hardcoded `*fee*` value (not bps/rate/limit) between 1 and 9999 umec; ME minimum fee is about 10000 umec. | Use at least 10_000 umec, keep configurable. |
@@ -136,3 +136,10 @@ Known limits: ME001 matches functions and calls by name (no type resolution) and
 Returns the me-lint JSON report. `path` is canonicalised (symlinks, `..`) and must lie inside `ME_LINT_ROOTS`
 (PATH-style list, default: the server's working directory), otherwise the call fails with `isError`.
 Smoke test over stdio (initialize, tools/list, one lint call, one refused path): `python -X utf8 scripts/mcp_lint_smoke.py <repo_root> [contract_subdir]`.
+
+### v4 notes
+
+- `#[cfg(...)]` is evaluated three-valued (test=false): items that exist only in test builds are skipped on every item kind (impl, struct, enum, const, use, ...). Counted in `dropped.cfg_test_items`.
+- Test/mock-named crates are dropped from the findings (listed in `dropped.test_crates`); a test-named crate that is a real contract (cdylib + `#[entry_point]`, not a cw-multi-test harness) stays at info. `--include-test-crates` keeps them at info.
+- cargo-generate templates (`cargo-generate.toml` or `{{...}}` outside strings) are reported in `skipped_templates`, not as parse errors.
+- ME001 binds the comparison to the DID record variable (let / if-let / match / closure / destructuring), including typed wrapper structs (`record_address`) and locals derived from `info.address`.
