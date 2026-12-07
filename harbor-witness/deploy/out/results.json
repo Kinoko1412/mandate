@@ -1,0 +1,281 @@
+{
+  "steps": [
+    {
+      "step": "1 store_code (done in an earlier run; hash from tx search)",
+      "hash": "BD1ECB78448EDFCDA0CE2215B4CC68F7317B2E17034C399DF6139C50030B7EE0",
+      "code": 0,
+      "ok": true
+    },
+    {
+      "step": "2 instantiate (TEST ONLY slots x2)",
+      "hash": "6D80EB39DCA1A9BD3DCB2CCDEDA1A8F1F4E5FE1F05992117A829CA569270D99E",
+      "code": 0,
+      "gas": "247431",
+      "ok": true
+    },
+    {
+      "step": "3 create_event",
+      "hash": "793A0C2DC26C72A625E534E19A92009AAA247B3C59673A79636DEAD4829BF95B",
+      "code": 0,
+      "gas": "197998",
+      "ok": true
+    },
+    {
+      "step": "3b buy with 0 witnesses (expected to fail)",
+      "code": -1,
+      "gas": "undefined",
+      "ok": false,
+      "rawLog": "failed to execute message; message index: 0: invalid: no valid witness: nothing to license: execute wasm contract failed [CosmWasm/wasmd@v0.43.0/x/wasm/keeper/keeper.go:395] With gas wanted: '18446744073709551615' and gas used: '249972' "
+    },
+    {
+      "step": "4 submit_witness REAL (shop owner DID 2611270190602)",
+      "hash": "42553D63E6A5F88A5D19458A81B08F7F3CB66D9B4CB7A98E3A12FE3B3BDABA4A",
+      "code": 0,
+      "gas": "209222",
+      "ok": true
+    },
+    {
+      "step": "5 submit_witness TEST ONLY #1 (borrowed DID 2603021194382)",
+      "hash": "B3886E67754E7C765A3FB4EDF2E6DA3BBDB3C66C8C5E671A16FC753184AC4E57",
+      "code": 0,
+      "gas": "210481",
+      "ok": true
+    },
+    {
+      "step": "6 submit_witness TEST ONLY #2 (borrowed DID 2602273538161)",
+      "hash": "405410E09F9B521FF6F7164FBE273EC5870891B1E4FC24939A0F77FB07BBCAF2",
+      "code": 0,
+      "gas": "212515",
+      "ok": true
+    },
+    {
+      "step": "7 buy_license (buyer pays 3000 umec, split by points)",
+      "hash": "A5C85148683B91D875218F4D71B7BC7AE6E623EE626CF243D8545D0046F21196",
+      "code": 0,
+      "gas": "276870",
+      "ok": true
+    }
+  ],
+  "addresses": {
+    "owner": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "agent_testonly": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "seller_testonly": "me1kv3fdfgat9ezqzlt2h0ahcnqtqwnnslyap443a",
+    "borrowedA": "me1qeajhthms2e0uhyy4mhjj40mcr5rjgfdn8phfk",
+    "borrowedB": "me1tes4hhrew6uurw5e4dnnlydenre9y7g4x52c39"
+  },
+  "balanceStart": {
+    "owner": "141841006",
+    "agent": "199860000",
+    "seller": "234978000"
+  },
+  "codeId": "74",
+  "contract": "me1qt3gc92yfvdcrz8t3hur3yv8elqfxen6pfa0qquj54r68af354asjt5fjy",
+  "act1_buy_with_zero_witnesses": "3b buy with 0 witnesses (expected to fail) failed: failed to execute message; message index: 0: invalid: no valid witness: nothing to license: execute wasm contract failed [CosmWasm/wasmd@v0.43.0/x/wasm/keeper/keeper.go:395] With gas wanted: '18446744073709551615' and gas used: '249972' ",
+  "scoreAct1": {
+    "event_id": 1,
+    "real": {
+      "witnesses": 0,
+      "effective_witnesses": 0,
+      "headcount_points": 0,
+      "quality_points": 0,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 0,
+      "reasons": [
+        "no valid witness: score 0"
+      ]
+    },
+    "test_only": {
+      "witnesses": 0,
+      "effective_witnesses": 0,
+      "headcount_points": 0,
+      "quality_points": 0,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 0,
+      "reasons": [
+        "no valid witness: score 0"
+      ]
+    },
+    "combined": {
+      "witnesses": 0,
+      "effective_witnesses": 0,
+      "headcount_points": 0,
+      "quality_points": 0,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 0,
+      "reasons": [
+        "no valid witness: score 0"
+      ]
+    },
+    "test_only_notice": ""
+  },
+  "scoreAfterReal": {
+    "event_id": 1,
+    "real": {
+      "witnesses": 1,
+      "effective_witnesses": 1,
+      "headcount_points": 15,
+      "quality_points": 10,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 25,
+      "reasons": [
+        "single witness: corroboration is minimal"
+      ]
+    },
+    "test_only": {
+      "witnesses": 0,
+      "effective_witnesses": 0,
+      "headcount_points": 0,
+      "quality_points": 0,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 0,
+      "reasons": [
+        "no valid witness: score 0"
+      ]
+    },
+    "combined": {
+      "witnesses": 1,
+      "effective_witnesses": 1,
+      "headcount_points": 15,
+      "quality_points": 10,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 25,
+      "reasons": [
+        "single witness: corroboration is minimal"
+      ]
+    },
+    "test_only_notice": ""
+  },
+  "score": {
+    "event_id": 1,
+    "real": {
+      "witnesses": 1,
+      "effective_witnesses": 1,
+      "headcount_points": 15,
+      "quality_points": 10,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 25,
+      "reasons": [
+        "single witness: corroboration is minimal"
+      ]
+    },
+    "test_only": {
+      "witnesses": 2,
+      "effective_witnesses": 2,
+      "headcount_points": 30,
+      "quality_points": 15,
+      "bearing_points": 5,
+      "region_points": 0,
+      "timing_points": 5,
+      "total": 55,
+      "reasons": []
+    },
+    "combined": {
+      "witnesses": 3,
+      "effective_witnesses": 3,
+      "headcount_points": 45,
+      "quality_points": 13,
+      "bearing_points": 10,
+      "region_points": 0,
+      "timing_points": 5,
+      "total": 73,
+      "reasons": []
+    },
+    "test_only_notice": "TEST ONLY: some witnesses use borrowed public DIDs; their score is reported separately and is not a demo of independent humans"
+  },
+  "witnesses": {
+    "commits": [
+      {
+        "event_id": 1,
+        "witness": "me1kv3fdfgat9ezqzlt2h0ahcnqtqwnnslyap443a",
+        "did": "2602273538161",
+        "did_address": "me1tes4hhrew6uurw5e4dnnlydenre9y7g4x52c39",
+        "test_only": true,
+        "photo_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "geocell": "wsqqm7",
+        "bearing_deg": 250,
+        "pitch_deg": -3,
+        "committed_at": 1796631690,
+        "region_id": "me_earth",
+        "kyc_level": 1,
+        "issued_ymd_inferred": "260227",
+        "seniority_days_inferred": 283,
+        "points": 21,
+        "deposit": "0",
+        "deposit_claimed": false,
+        "status": "valid",
+        "violation": null
+      },
+      {
+        "event_id": 1,
+        "witness": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+        "did": "2603021194382",
+        "did_address": "me1qeajhthms2e0uhyy4mhjj40mcr5rjgfdn8phfk",
+        "test_only": true,
+        "photo_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "geocell": "wsqqm5",
+        "bearing_deg": 130,
+        "pitch_deg": 5,
+        "committed_at": 1796631685,
+        "region_id": "me_earth",
+        "kyc_level": 2,
+        "issued_ymd_inferred": "260302",
+        "seniority_days_inferred": 280,
+        "points": 26,
+        "deposit": "0",
+        "deposit_claimed": false,
+        "status": "valid",
+        "violation": null
+      },
+      {
+        "event_id": 1,
+        "witness": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+        "did": "2611270190602",
+        "did_address": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+        "test_only": false,
+        "photo_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "geocell": "wsqqm3",
+        "bearing_deg": 10,
+        "pitch_deg": 0,
+        "committed_at": 1796631680,
+        "region_id": "me_earth",
+        "kyc_level": 1,
+        "issued_ymd_inferred": "261127",
+        "seniority_days_inferred": 10,
+        "points": 15,
+        "deposit": "0",
+        "deposit_claimed": false,
+        "status": "valid",
+        "violation": null
+      }
+    ]
+  },
+  "balanceAfter": {
+    "owner": "141818732",
+    "agent": "199851258",
+    "seller": "234969016"
+  },
+  "balanceBeforeBuy": {
+    "owner": "141827006",
+    "agent": "199850000",
+    "seller": "234968000"
+  },
+  "license": {
+    "paid": "3000",
+    "score_at_purchase": 73,
+    "test_only_included": true
+  }
+}

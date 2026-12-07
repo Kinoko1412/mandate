@@ -3,7 +3,7 @@ name = "witness-quorum"
 version = "0.1.0"
 edition = "2021"
 # ME 測試網：wasmd v0.43.0 / wasmvm v1.4.1，只能用 cosmwasm-std 1.x，且不能有浮點。
-rust-version = "1.73"
+rust-version = "1.75"
 description = "HARBOR S1: Witness Quorum v2 - independent-corroboration score from ME ID holders"
 
 [lib]
