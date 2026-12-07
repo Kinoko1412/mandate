@@ -23,3 +23,14 @@ ok('buy: window open -> reason shown', buyState({ sellable: true, windowClosed: 
 ok('buy: closed + sellable -> enabled', buyState({ sellable: true, windowClosed: true, bought: false, score: 95, min: 60 }).enabled, true);
 ok('buy: closed + low score -> disabled', buyState({ sellable: false, windowClosed: true, bought: false, score: 30, min: 60 }).enabled, false);
 ok('buy: bought -> disabled', buyState({ sellable: true, windowClosed: true, bought: true, score: 95, min: 60 }).enabled, false);
+// DID display mask: masked by default, full number only with ?fulldid=1
+import { maskDid, maskText, fullDidEnabled } from './mask.ts';
+ok('mask: default off', fullDidEnabled(''), false);
+ok('mask: ?fulldid=1 on', fullDidEnabled('?fulldid=1'), true);
+ok('mask: ?fulldid=0 off', fullDidEnabled('?fulldid=0'), false);
+ok('mask: 13 digits -> first4...last4', maskDid('2611270190602', false), '2611…0602');
+ok('mask: full flag shows full number', maskDid('2611270190602', true), '2611270190602');
+ok('mask: non-DID text unchanged', maskDid('(none)', false), '(none)');
+ok('mask: text with DIDs', maskText('owner DID 2611270190602 and 2603021194382.', false), 'owner DID 2611…0602 and 2603…4382.');
+ok('mask: tx hash / sha untouched', maskText('A5C85148683B91D875218F4D71B7BC7AE6E623EE626CF243D8545D0046F21196', false), 'A5C85148683B91D875218F4D71B7BC7AE6E623EE626CF243D8545D0046F21196');
+ok('mask: every on-chain DID is masked in the event note', EVENTS.every((e) => !/\b\d{13}\b/.test(maskText(e.note, false))), true);

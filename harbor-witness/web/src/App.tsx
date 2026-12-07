@@ -3,6 +3,7 @@ import { DIRECTORY, EVENTS, NOW, ONCHAIN_BUY_TX, TX_URL, mk } from './data.ts';
 import type { EventRec } from './data.ts';
 import { score } from './scoring.ts';
 import { buyState } from './license.ts';
+import { maskDid, maskText } from './mask.ts';
 import type { Commit, Score } from './scoring.ts';
 
 async function sha256Hex(file: File): Promise<string> {
@@ -97,11 +98,11 @@ export function App() {
     if (!hash) return setMsg({ ok: false, text: 'Choose a photo first: its sha256 is computed in this browser; the photo never leaves it.' });
     if (outside || closed[ev.id]) return setMsg({ ok: false, text: 'Flagged outside_time_window: the block time is outside the event window. With a deposit the commit is recorded as forfeited, without a deposit it is rejected (Violation). Either way it is not counted.' });
     if (!d.did) return setMsg({ ok: false, text: 'Rejected (NoMeId): this account has no ME ID, so the commit does not count. Score unchanged.' });
-    if (ev.commits.some((c) => c.did === d.did)) return setMsg({ ok: false, text: `Rejected (DuplicateDid): DID ${d.did} already witnessed this event.` });
+    if (ev.commits.some((c) => c.did === d.did)) return setMsg({ ok: false, text: `Rejected (DuplicateDid): DID ${maskDid(d.did)} already witnessed this event.` });
     if (!geocell.startsWith(ev.geocell)) return setMsg({ ok: false, text: 'Objective violation (geocell_outside_event): with a deposit this would be forfeited.' });
     const c: Commit = mk(d.did, { kyc: d.kyc, test_only: d.test_only, region: d.region, bearing_deg: bearing, pitch_deg: pitch, geocell, photo_sha256: hash, committed_at: NOW + 30 * (ev.commits.length + 1), witness: 'me1you...' });
     setEvents(events.map((e) => (e.id === ev.id ? { ...e, commits: [...e.commits, c] } : e)));
-    setMsg({ ok: true, text: `Accepted: DID ${d.did} (${d.label}), ${c.points} points (its share when payout is split)${d.test_only ? ' - TEST ONLY' : ''}. The corroboration score is in the right-hand panel (below on a phone). Local simulation, no transaction was sent.` });
+    setMsg({ ok: true, text: `Accepted: DID ${maskDid(d.did)} (${d.label}), ${c.points} points (its share when payout is split)${d.test_only ? ' - TEST ONLY' : ''}. The corroboration score is in the right-hand panel (below on a phone). Local simulation, no transaction was sent.` });
   }
 
   const totalPts = ev.commits.reduce((s, c) => s + c.points, 0);
@@ -141,7 +142,7 @@ export function App() {
         <section class="mid">
           <div class="card">
             <h2>{ev.title} {ev.simulated && <span class="chip sim">SIMULATED</span>}</h2>
-            <p class="note">{ev.note}</p>
+            <p class="note">{maskText(ev.note)}</p>
             <Radar ev={ev} />
             <div class="legend"><i class="r" /> R = ME ID witness{ev.simulated ? ' (simulated in this act; the team holds only 1 real ME ID)' : ''} <i class="t" /> T = TEST ONLY (borrowed DID). Dot position = where the camera stood, line = viewing direction.</div>
           </div>
@@ -157,7 +158,7 @@ export function App() {
             <div class="row">
               <label>Witness ME ID (simulated lookup)
                 <select value={didIdx} onChange={(e) => setDidIdx(+(e.target as HTMLSelectElement).value)}>
-                  {DIRECTORY.map((d, i) => <option value={i}>{d.did || '(none)'} - {d.label}</option>)}
+                  {DIRECTORY.map((d, i) => <option value={i}>{d.did ? maskDid(d.did) : '(none)'} - {d.label}</option>)}
                 </select>
               </label>
               <label>Geocell<input value={geocell} onInput={(e) => setGeocell((e.target as HTMLInputElement).value.toLowerCase())} /></label>
@@ -217,7 +218,7 @@ export function App() {
               <table class="bd">
                 <tbody>
                   {ev.commits.map((c) => (
-                    <tr><td>{c.did}{c.test_only && <span class="chip">TEST ONLY</span>}</td><td>{Math.floor(ev.price * c.points / totalPts)} umec</td></tr>
+                    <tr><td>{maskDid(c.did)}{c.test_only && <span class="chip">TEST ONLY</span>}</td><td>{Math.floor(ev.price * c.points / totalPts)} umec</td></tr>
                   ))}
                 </tbody>
               </table>
