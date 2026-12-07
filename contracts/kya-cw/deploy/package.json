@@ -1,0 +1,14 @@
+{
+  "name": "kya-cw-deploy",
+  "private": true,
+  "type": "commonjs",
+  "description": "Testnet deploy + smoke test for kya-cw (OwnerMeIdAddressMismatch fix). Needs the same deps as harbor-witness/deploy (cosmjs 0.32.4, cosmjs-types 0.9).",
+  "dependencies": {
+    "@cosmjs/amino": "^0.32.4",
+    "@cosmjs/crypto": "0.32.4",
+    "@cosmjs/encoding": "0.32.4",
+    "@cosmjs/math": "^0.32.4",
+    "@cosmjs/proto-signing": "0.32.4",
+    "cosmjs-types": "^0.9.0"
+  }
+}

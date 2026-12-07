@@ -1,0 +1,226 @@
+{
+  "chain": "mechain_400-1",
+  "steps": [
+    {
+      "step": "1 store_code",
+      "hash": "856624D6928331CC78A5629C20F5A45E67EA0B93ADB6D427DC71ADCE1A325875",
+      "code": 0,
+      "gas": "21981095",
+      "height": "5718730",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5718730",
+        "gas": "21981095"
+      }
+    },
+    {
+      "step": "2 instantiate A (owner with ME ID)",
+      "hash": "79B02C80578FFDFFF2F6A9B5B80F024B9302F65783E887C2F8A8DA0F60EC6881",
+      "code": 0,
+      "gas": "199670",
+      "height": "5718732",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5718732",
+        "gas": "199670"
+      }
+    },
+    {
+      "step": "3a deposit 3000 (A)",
+      "hash": "C7BB6B6737A1B4C8715883C12B28E715E9B6456566B71758B3A5BB3D231BA79C",
+      "code": 0,
+      "gas": "187485",
+      "height": "5718733",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5718733",
+        "gas": "187485"
+      }
+    },
+    {
+      "step": "3b grant agent (A)",
+      "hash": "436D9A3DF7E8FB101D7922D87A590F4687F524F72348AAD428B60886DB5C9D28",
+      "code": 0,
+      "gas": "195309",
+      "height": "5718735",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5718735",
+        "gas": "195309"
+      }
+    },
+    {
+      "step": "3c spend 1000 umec (A) -> expect ACCEPT",
+      "hash": "894946F86E164A609A15D7906357D787BA1F53E3772F0AFED747FBC7F8BFBAE7",
+      "code": 0,
+      "gas": "206000",
+      "height": "5718737",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5718737",
+        "gas": "206000"
+      }
+    },
+    {
+      "step": "4a instantiate B (owner without ME ID)",
+      "hash": "A9EC8A7AE8953AC30CC7B60E3A783E58D8F5D621710268B0C56FC5AAC99AED4A",
+      "code": 0,
+      "gas": "197230",
+      "height": "5718739",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5718739",
+        "gas": "197230"
+      }
+    },
+    {
+      "step": "4b deposit 2000 (B)",
+      "hash": "0159CD1C8913034A4A9AB29F1A785083465E94D8CB0AD5BBB48301A8604F24BE",
+      "code": 0,
+      "gas": "185129",
+      "height": "5718740",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5718740",
+        "gas": "185129"
+      }
+    },
+    {
+      "step": "4c grant agent (B)",
+      "hash": "5E614F68634A686CB9866DB654AB817BE4C1E025D89548A3857069664E2EB366",
+      "code": 0,
+      "gas": "192938",
+      "height": "5718742",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5718742",
+        "gas": "192938"
+      }
+    }
+  ],
+  "addresses": {
+    "owner": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "agent": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "seller": "me1kv3fdfgat9ezqzlt2h0ahcnqtqwnnslyap443a"
+  },
+  "balanceBefore": {
+    "owner": "141818732",
+    "agent": "199851258",
+    "seller": "234969016"
+  },
+  "estimate": {
+    "storeGasUsed": 22045233,
+    "storeGasLimit": 30863327,
+    "storeFeeUmec": 617267,
+    "totalUmecApprox": 692267
+  },
+  "wasmSha256": "aca7b1dce57643d1962aa80e30766fcbf6706d159e4870915dd504b38e47f8c9",
+  "codeId": "79",
+  "codeInfo": {
+    "code_id": "79",
+    "creator": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "data_hash": "ACA7B1DCE57643D1962AA80E30766FCBF6706D159E4870915DD504B38E47F8C9"
+  },
+  "contractA": "me1chmdaett2tessxyvy6zvcealchznls7h80eynn3fgxfcy6qludeqvn2nmd",
+  "statusA_before": {
+    "agent": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "owner": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "me_id_subject": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "has_mandate": true,
+    "revoked": false,
+    "expired": false,
+    "per_tx_limit": "1000",
+    "period_limit": "3000",
+    "remaining_in_period": "3000",
+    "expires_at": 1796641966,
+    "allowed_recipients": null,
+    "total_spent": "0",
+    "owner_me_id": {
+      "found": true,
+      "did": "2611270190602",
+      "status": "DID_STATUS_ACTIVE",
+      "kyc_level": 1,
+      "error": null
+    },
+    "can_spend_now": true,
+    "contract_balance": {
+      "denom": "umec",
+      "amount": "3000"
+    }
+  },
+  "statusA_after": {
+    "agent": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "owner": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "me_id_subject": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "has_mandate": true,
+    "revoked": false,
+    "expired": false,
+    "per_tx_limit": "1000",
+    "period_limit": "3000",
+    "remaining_in_period": "2000",
+    "expires_at": 1796641966,
+    "allowed_recipients": null,
+    "total_spent": "1000",
+    "owner_me_id": {
+      "found": true,
+      "did": "2611270190602",
+      "status": "DID_STATUS_ACTIVE",
+      "kyc_level": 1,
+      "error": null
+    },
+    "can_spend_now": true,
+    "contract_balance": {
+      "denom": "umec",
+      "amount": "2000"
+    }
+  },
+  "sellerDid": {
+    "found": false,
+    "error": "codespace did code 111: DID not found"
+  },
+  "contractB": "me15wefj8k9t0vk2226xspyeealu0apklfl3lk9r5g9lt670nwa4drqr9ud26",
+  "statusB": {
+    "agent": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "owner": "me1kv3fdfgat9ezqzlt2h0ahcnqtqwnnslyap443a",
+    "me_id_subject": "me1kv3fdfgat9ezqzlt2h0ahcnqtqwnnslyap443a",
+    "has_mandate": true,
+    "revoked": false,
+    "expired": false,
+    "per_tx_limit": "1000",
+    "period_limit": "2000",
+    "remaining_in_period": "2000",
+    "expires_at": 1796641966,
+    "allowed_recipients": null,
+    "total_spent": "0",
+    "owner_me_id": {
+      "found": false,
+      "did": null,
+      "status": null,
+      "kyc_level": null,
+      "error": "codespace: did, code: 111"
+    },
+    "can_spend_now": false,
+    "contract_balance": {
+      "denom": "umec",
+      "amount": "2000"
+    }
+  },
+  "spendB_simulate": {
+    "ok": false,
+    "error": "failed to execute message; message index: 0: owner has no ME ID on chain: codespace: did, code: 111: execute wasm contract failed [CosmWasm/wasmd@v0.43.0/x/wasm/keeper/keeper.go:395] With gas wanted: '18446744073709551615' and gas used: '237537' ",
+    "note": "simulate rejected, not broadcast"
+  },
+  "balanceAfter": {
+    "owner": "141180465",
+    "agent": "199841258",
+    "seller": "234946016"
+  }
+}
