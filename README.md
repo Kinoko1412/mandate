@@ -1,5 +1,7 @@
 # Mandate — 可信碳排證據 Agent（Hackathon Prototype）
 
+> **Reviewing the HARBOR submission?** This file belongs to an earlier prototype that shares this repository. The HARBOR S1 prototype (Witness Quorum) is documented in [`harbor-witness/README.md`](harbor-witness/README.md); start there.
+
 **產品定位（2026-08-27）**：協助台灣鋼鐵供應商與歐盟進口商，在**正式 CBAM 查驗／申報前**，把工廠年度排放、批次分攤、佐證文件與限時授權整理成可追溯的**證據案件**（Demo Prototype，**非**官方 Registry、**非**法定查驗完成）。
 
 - **我們是**：申報前證據準備與風險預審協作層、確定性 carbon-core 計算、Demo Vault 與三角色工作流、Trust Engine（demo commitment + policy/factor gate）、**Evidence Agent 規則引擎預審**（無 LLM）、**四幕 Demo 控制台**。
