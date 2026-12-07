@@ -308,3 +308,34 @@ fn me002_both_paths_in_one_contract() {
     assert_eq!(sev_list(&with_hub("me002_hub_both", V2019)), vec![High]);
     assert_eq!(sev_list(&with_hub("me002_hub_both", V2020)), vec![High]);
 }
+
+// ---- security review N15: lint must stay inside the target and read only regular files ----
+
+/// A symlink placed in `artifacts/` must not be followed: it would let a cloned third-party repo make the
+/// linter (or the me-mcp `lint_contract` tool) read a file outside the lint root.
+#[cfg(unix)]
+#[test]
+fn sec_artifacts_symlink_is_not_followed() {
+    let base = std::env::temp_dir().join(format!("me-lint-sec-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let target = base.join("target-crate");
+    let art = target.join("artifacts");
+    std::fs::create_dir_all(&art).unwrap();
+    let secret = base.join("secret.txt");
+    std::fs::write(&secret, b"SECRET-MNEMONIC words").unwrap();
+    std::os::unix::fs::symlink(&secret, art.join("leak.wasm")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", art.join("dev.wasm")).unwrap();
+    let r = lint_path(&target, &Options::default()).unwrap();
+    let dump = serde_json::to_string(&r).unwrap();
+    assert!(r.wasm_scanned.is_empty(), "symlinked artifacts were read: {:?}", r.wasm_scanned);
+    assert!(!dump.contains("0x53") && !dump.contains("leak.wasm"), "report mentions the outside file: {dump}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A device or FIFO given directly (e.g. /dev/zero, /dev/stdin, /proc/self/environ) must be refused, not read.
+#[cfg(unix)]
+#[test]
+fn sec_non_regular_target_is_refused() {
+    let e = lint_path(Path::new("/dev/null"), &Options::default());
+    assert!(e.is_err(), "a character device was accepted as a lint target");
+}

@@ -160,23 +160,37 @@ fn walk(dir: &Path, rs: &mut Vec<PathBuf>, wasm: &mut Vec<PathBuf>, depth: usize
             if depth < 12 && !SKIP_DIRS.contains(&name.as_str()) {
                 if name == "artifacts" {
                     for w in fs::read_dir(&p).map_err(|e| e.to_string())?.flatten() {
-                        if w.path().extension().map(|x| x == "wasm").unwrap_or(false) {
+                        // regular files only: a symlink (or device/FIFO) here could point outside the target
+                        let regular = w.file_type().map(|t| t.is_file()).unwrap_or(false);
+                        if regular && w.path().extension().map(|x| x == "wasm").unwrap_or(false) {
                             wasm.push(w.path());
                         }
                     }
                 }
                 walk(&p, rs, wasm, depth + 1)?;
             }
-        } else if p.extension().map(|x| x == "rs").unwrap_or(false) {
+        } else if ft.is_file() && p.extension().map(|x| x == "rs").unwrap_or(false) {
             rs.push(p);
         }
     }
     Ok(())
 }
 
+/// Read at most `max` bytes; None when the file is larger (devices and /proc files report a size of 0, so the
+/// metadata length alone is not a bound).
+fn read_capped(p: &Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let mut buf = vec![];
+    fs::File::open(p)?.take(max + 1).read_to_end(&mut buf)?;
+    Ok(if buf.len() as u64 > max { None } else { Some(buf) })
+}
+
 /// Lint a contract crate directory, a workspace directory, a single `.rs` file or a `.wasm` file.
 pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     let meta = fs::metadata(target).map_err(|e| format!("{}: {e}", target.display()))?;
+    if !meta.is_dir() && !meta.is_file() {
+        return Err(format!("{}: not a regular file or directory", target.display()));
+    }
     let (mut rs, mut wasm_files) = (vec![], vec![]);
     if meta.is_dir() {
         walk(target, &mut rs, &mut wasm_files, 0)?;
@@ -197,7 +211,13 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
             parse_errors.push(format!("{}: skipped (unreadable or larger than {MAX_FILE_BYTES} bytes)", rel(target, p)));
             continue;
         }
-        let src = fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let src = match read_capped(p, MAX_FILE_BYTES).map_err(|e| format!("{}: {e}", p.display()))? {
+            Some(b) => String::from_utf8(b).map_err(|e| format!("{}: {e}", p.display()))?,
+            None => {
+                parse_errors.push(format!("{}: skipped (unreadable or larger than {MAX_FILE_BYTES} bytes)", rel(target, p)));
+                continue;
+            }
+        };
         match syn::parse_file(&src) {
             Ok(f) => parsed.push((rel(target, p), p.clone(), f)),
             Err(e) => {
@@ -325,7 +345,10 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
                 parse_errors.push(format!("{name}: skipped (unreadable or larger than 64 MiB)"));
                 continue;
             }
-            let bytes = fs::read(w).map_err(|e| format!("{name}: {e}"))?;
+            let Some(bytes) = read_capped(w, 64 * 1024 * 1024).map_err(|e| format!("{name}: {e}"))? else {
+                parse_errors.push(format!("{name}: skipped (unreadable or larger than 64 MiB)"));
+                continue;
+            };
             wasm_scanned.push(name.clone());
             match scan_wasm_bytes(&bytes) {
                 Ok(Some(h)) => findings.push(Finding {
