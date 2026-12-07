@@ -1,0 +1,15 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cosmwasm-std = { workspace = true }
+iface = { workspace = true }
+iface_two = { package = "iface-two", path = "../../packages/iface2" }
+mid = { workspace = true }
+
+[dev-dependencies]
+deploy-only = { path = "../../packages/deploy-only" }

@@ -357,3 +357,73 @@ fn sec_symlinked_manifest_is_not_followed() {
     assert!(r.has_rule("ME001"), "outside manifest was read and the crate was skipped: {:?}", r.parse_errors);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// ---- v5: known misses from the v4 fix list (H1_v4待修清單 "比對被短路仍判通過", fourth-corpus recall check) ----
+
+fn v5(name: &str) -> Report {
+    fixture(&format!("v5/{name}"))
+}
+
+/// A comparison that can never decide anything is not a check: `if false && cmp`, `if true || cmp`, `cmp && false`,
+/// a comparison inside `if false { .. }`, a comparison whose bool is discarded (`let _ = cmp;`, `cmp;`) or bound to a
+/// variable that is never read. Each must still give ME001 (H2 §9.6 mutation A was `if false && ...`).
+#[test]
+fn v5_dead_or_unused_comparison_is_not_a_check() {
+    let mut missed = vec![];
+    for n in [
+        "me001_const_false_and_bad",
+        "me001_const_true_or_bad",
+        "me001_not_true_paren_bad",
+        "me001_cmp_and_false_bad",
+        "me001_if_false_block_bad",
+        "me001_let_underscore_bad",
+        "me001_discarded_stmt_bad",
+        "me001_unused_bool_bad",
+    ] {
+        let r = v5(n);
+        let ok = r.findings.iter().any(|f| f.rule == "ME001" && f.severity == me_lint::Severity::High) && r.findings.iter().all(|f| f.rule == "ME001");
+        if !ok {
+            missed.push(n);
+        }
+    }
+    assert!(missed.is_empty(), "no high ME001 for: {missed:?}");
+}
+
+/// A comparison whose bool is read later, or one in a live `||`, is still a check.
+#[test]
+fn v5_live_comparison_is_still_a_check() {
+    for n in ["me001_bool_used_ok", "me001_cmp_or_live_ok"] {
+        assert!(v5(n).findings.is_empty(), "{n}: {:?}", v5(n).findings);
+    }
+}
+
+/// Floats reached only through a path (`use std::f64::consts::PI`, `f64::MAX`, `std::f32::consts::TAU`).
+#[test]
+fn v5_float_only_in_path_is_me003() {
+    let r = v5("me003_float_path_bad");
+    let hits: Vec<_> = r.findings.iter().filter(|f| f.rule == "ME003").collect();
+    assert_eq!(hits.len(), 3, "{:?}", r.findings);
+    assert!(hits.iter().all(|f| f.severity == me_lint::Severity::High), "{hits:?}");
+    let lines: Vec<usize> = hits.iter().map(|f| f.line).collect();
+    assert!(lines.contains(&2) && lines.contains(&9) && lines.contains(&13), "{lines:?}");
+}
+#[test]
+fn v5_float_path_in_const_module_name_or_test_is_ignored() {
+    let r = v5("me003_float_path_ok");
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+}
+
+/// A crate with off-chain signals (cw-orch) is skipped, unless a contract crate in the target depends on it
+/// (directly, renamed with `package =`, or through another library): then it is linked into the wasm and its
+/// `#[serde(untagged)]` must give ME003 (library level). A crate only used as a dev-dependency stays skipped.
+#[test]
+fn v5_offchain_crate_linked_into_contract_is_scanned() {
+    let r = v5("offchain_linked_ws");
+    let files: Vec<&str> = r.findings.iter().filter(|f| f.rule == "ME003").map(|f| f.file.as_str()).collect();
+    assert_eq!(files.len(), 3, "{:?}", r.findings);
+    for want in ["packages/iface/", "packages/iface2/", "packages/deep-iface/"] {
+        assert!(files.iter().any(|f| f.starts_with(want)), "{want} missing: {files:?}");
+    }
+    assert!(!files.iter().any(|f| f.contains("deploy-only")), "{files:?}");
+    assert!(r.findings.iter().all(|f| f.message.contains("depends on it")), "{:?}", r.findings);
+}

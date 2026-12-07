@@ -1,0 +1,10 @@
+[workspace]
+members = ["contracts/*", "packages/*"]
+
+[workspace.dependencies]
+cosmwasm-std = "1.5"
+cw-orch = "0.24"
+serde = "1"
+iface = { path = "packages/iface" }
+mid = { path = "packages/mid" }
+deep-iface = { path = "packages/deep-iface" }

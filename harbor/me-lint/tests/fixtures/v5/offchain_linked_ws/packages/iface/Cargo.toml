@@ -1,0 +1,8 @@
+[package]
+name = "iface"
+version = "0.1.0"
+
+[dependencies]
+cosmwasm-std = { workspace = true }
+serde = { workspace = true }
+cw-orch = { workspace = true }

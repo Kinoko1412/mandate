@@ -1,0 +1,7 @@
+[package]
+name = "mid"
+version = "0.1.0"
+
+[dependencies]
+cosmwasm-std = { workspace = true }
+deep-iface = { workspace = true }
