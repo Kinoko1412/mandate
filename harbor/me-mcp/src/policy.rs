@@ -20,6 +20,55 @@ pub fn check_fee(fee_umec: u128) -> Result<(), String> {
     }
 }
 
+/// Per-process total for send_mec (amount + fee of every send since the server started).
+pub const DEFAULT_SEND_TOTAL_CAP_UMEC: u128 = 1_000_000;
+pub const SEND_TOTAL_CAP_ENV: &str = "ME_SEND_TOTAL_CAP_UMEC";
+
+/// The total cap from `ME_SEND_TOTAL_CAP_UMEC`: may lower the default, never raise it. Anything else is an error
+/// (and send_mec then refuses every send).
+pub fn send_total_cap(v: Option<&str>) -> Result<u128, String> {
+    let Some(v) = v else { return Ok(DEFAULT_SEND_TOTAL_CAP_UMEC) };
+    let n: u128 = v.trim().parse().map_err(|_| format!("refused: {SEND_TOTAL_CAP_ENV}='{v}' is not a whole number of umec"))?;
+    if n > DEFAULT_SEND_TOTAL_CAP_UMEC {
+        return Err(format!("refused: {SEND_TOTAL_CAP_ENV}={n} is above the maximum {DEFAULT_SEND_TOTAL_CAP_UMEC} umec (it can only lower the cap)"));
+    }
+    Ok(n)
+}
+
+/// Running total of what send_mec has spent in this process.
+pub struct SendBudget {
+    cap: u128,
+    used: std::sync::Mutex<u128>,
+}
+
+impl SendBudget {
+    pub fn new(cap: u128) -> Self {
+        Self { cap, used: std::sync::Mutex::new(0) }
+    }
+    pub fn used(&self) -> u128 {
+        *self.used.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Reserve `umec` before broadcasting; refuses when the total would pass the cap.
+    pub fn reserve(&self, umec: u128) -> Result<(), String> {
+        let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        match used.checked_add(umec) {
+            Some(t) if t <= self.cap => {
+                *used = t;
+                Ok(())
+            }
+            _ => Err(format!(
+                "refused: this send ({umec} umec incl. fee) would bring the total sent by this server to more than {} umec ({} used); restart the server or lower usage ({SEND_TOTAL_CAP_ENV})",
+                self.cap, *used
+            )),
+        }
+    }
+    /// Give back a reservation whose transaction was never accepted by the node.
+    pub fn release(&self, umec: u128) {
+        let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        *used = used.saturating_sub(umec);
+    }
+}
+
 pub fn check_amount(amount_umec: u128, max: u128) -> Result<(), String> {
     if amount_umec == 0 {
         Err("refused: amount must be > 0".into())
@@ -30,12 +79,20 @@ pub fn check_amount(amount_umec: u128, max: u128) -> Result<(), String> {
     }
 }
 
-/// Allowed roots for `lint_contract`: `ME_LINT_ROOTS` (path-list separated like PATH), default = current dir.
+/// Allowed roots for `lint_contract`: `ME_LINT_ROOTS` (path-list separated like PATH). Required: without it the
+/// server refuses to lint (it used to fall back to the current directory, which may be `/` or a home folder).
 /// A root that is a filesystem root is ignored by `check_lint_path`.
-pub fn lint_roots() -> Vec<std::path::PathBuf> {
-    match std::env::var_os("ME_LINT_ROOTS") {
-        Some(v) if !v.is_empty() => std::env::split_paths(&v).collect(),
-        _ => std::env::current_dir().into_iter().collect(),
+pub fn lint_roots() -> Result<Vec<std::path::PathBuf>, String> {
+    lint_roots_from(std::env::var_os("ME_LINT_ROOTS"))
+}
+
+pub fn lint_roots_from(v: Option<std::ffi::OsString>) -> Result<Vec<std::path::PathBuf>, String> {
+    match v {
+        Some(v) if !v.is_empty() => Ok(std::env::split_paths(&v).collect()),
+        _ => Err("refused: ME_LINT_ROOTS is not set, so lint_contract may read nothing. Set it to the folder(s) to lint \
+(path list like PATH), e.g. Docker: `docker run -i --rm -e ME_LINT_ROOTS=/work -v /abs/contracts:/work:ro me-mcp`; \
+native: start me-mcp with the environment variable ME_LINT_ROOTS=/abs/contracts (see QUICKSTART.md)."
+            .into()),
     }
 }
 
@@ -85,6 +142,41 @@ mod tests {
         let root = std::path::PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" });
         let inside = std::env::temp_dir();
         assert!(check_lint_path(inside.to_str().unwrap(), &[root]).is_err());
+    }
+    /// N15 Q5: without ME_LINT_ROOTS the server refuses to lint, and says how to set it.
+    #[test]
+    fn lint_roots_must_be_set() {
+        for v in [None, Some(std::ffi::OsString::new())] {
+            let e = lint_roots_from(v).unwrap_err();
+            assert!(e.contains("ME_LINT_ROOTS") && e.contains("-e ME_LINT_ROOTS=/work"), "{e}");
+        }
+        let r = lint_roots_from(Some(std::ffi::OsString::from("/a"))).unwrap();
+        assert_eq!(r, vec![std::path::PathBuf::from("/a")]);
+    }
+    /// N15 Q6: per-process total for send_mec; the env value may lower the default, never raise it.
+    #[test]
+    fn send_total_cap_from_env() {
+        assert_eq!(send_total_cap(None), Ok(DEFAULT_SEND_TOTAL_CAP_UMEC));
+        assert_eq!(send_total_cap(Some("250000")), Ok(250_000));
+        assert_eq!(send_total_cap(Some(" 0 ")), Ok(0));
+        assert!(send_total_cap(Some("1000001")).is_err());
+        assert!(send_total_cap(Some("-5")).is_err());
+        assert!(send_total_cap(Some("lots")).is_err());
+    }
+    #[test]
+    fn send_budget_accumulates_and_refuses() {
+        let b = SendBudget::new(1_000_000);
+        for _ in 0..9 {
+            b.reserve(110_000).unwrap(); // 100000 amount + 10000 fee
+        }
+        assert_eq!(b.used(), 990_000);
+        assert!(b.reserve(110_000).is_err(), "the 10th send would pass the total");
+        assert_eq!(b.used(), 990_000, "a refused send reserves nothing");
+        b.reserve(10_000).unwrap();
+        assert!(b.reserve(1).is_err());
+        b.release(10_000); // a send that failed before broadcast gives its share back
+        b.reserve(10_000).unwrap();
+        assert!(b.reserve(u128::MAX).is_err());
     }
     #[test]
     fn lint_path_confined() {

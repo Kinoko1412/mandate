@@ -1,8 +1,8 @@
 """Verify me-mcp over stdio: initialize -> tools/list -> tools/call lint_contract.
 Usage:  python verify_stdio.py [--server-path P] -- <command that starts me-mcp>
 Docker (server sees the contract at /work, the default path):
-  python verify_stdio.py -- docker run -i --rm -v "$PWD/me-lint/tests/fixtures/kya_cw_before:/work:ro" me-mcp
-cargo install (pass the absolute contract dir; me-mcp's allowed root defaults to its cwd):
+  python verify_stdio.py -- docker run -i --rm -e ME_LINT_ROOTS=/work -v "$PWD/me-lint/tests/fixtures/kya_cw_before:/work:ro" me-mcp
+cargo install (pass the absolute contract dir and export ME_LINT_ROOTS to it; without ME_LINT_ROOTS me-mcp refuses to lint):
   python verify_stdio.py --server-path "$PWD/me-lint/tests/fixtures/kya_cw_before" -- me-mcp
 Exit 0 when lint_contract reports at least one ME001 finding.
 """

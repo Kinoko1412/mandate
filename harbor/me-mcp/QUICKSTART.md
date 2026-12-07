@@ -6,10 +6,10 @@ Time: about 1 minute to verify once Docker and the image exist. The first image 
 
 | tool | needs network / key | purpose |
 |---|---|---|
-| `lint_contract(path)` | no | Run `me-lint` (rules ME001-ME005) on a CosmWasm crate, `.rs` or `.wasm`; path must be inside `ME_LINT_ROOTS`. Read-only. |
+| `lint_contract(path)` | no | Run `me-lint` (rules ME001-ME005) on a CosmWasm crate, `.rs` or `.wasm`; path must be inside `ME_LINT_ROOTS`, which **must be set** (no default: without it every call is refused). Read-only. |
 | `get_me_id_status(address)` | ME testnet REST | Look up an ME ID. |
 | `get_tx(hash)` | ME testnet REST | Look up a transaction. |
-| `send_mec(to, amount_umec)` | testnet REST + a key | Testnet-only, capped at 100000 umec. **Not needed for this quickstart; configure no key.** |
+| `send_mec(to, amount_umec)` | testnet REST + a key | Testnet-only, capped at 100000 umec per call (fee capped separately) and 1000000 umec in total per server process (`ME_SEND_TOTAL_CAP_UMEC` can only lower it). **Not needed for this quickstart; configure no key.** |
 
 The quickstart only uses `lint_contract`: offline, no key, no network.
 
@@ -51,17 +51,17 @@ docker build --build-arg CARGO_BUILD_JOBS=2 -f me-mcp/Dockerfile -t me-mcp .
 The one-line server command used by every client below is:
 
 ```
-docker run -i --rm -v <CONTRACT_DIR>:/work:ro me-mcp
+docker run -i --rm -e ME_LINT_ROOTS=/work -v <CONTRACT_DIR>:/work:ro me-mcp
 ```
 
-`<CONTRACT_DIR>` is the folder of contracts you want linted (use an absolute path). It appears inside the container as `/work`, which is the only root `lint_contract` may read. No ports, no secrets.
+`<CONTRACT_DIR>` is the folder of contracts you want linted (use an absolute path). It appears inside the container as `/work`, and `-e ME_LINT_ROOTS=/work` makes it the only root `lint_contract` may read (the image sets the same default, but keep the flag explicit: without `ME_LINT_ROOTS` the server refuses every lint call). No ports, no secrets.
 
 ## 2. Verify (one command, no AI client needed)
 
 From `harbor/` (Git Bash / macOS / Linux; on PowerShell replace `$PWD` with `${PWD}` and use forward slashes):
 
 ```sh
-python me-mcp/verify_stdio.py -- docker run -i --rm \
+python me-mcp/verify_stdio.py -- docker run -i --rm -e ME_LINT_ROOTS=/work \
   -v "$PWD/me-lint/tests/fixtures/kya_cw_before:/work:ro" me-mcp
 ```
 
@@ -83,7 +83,7 @@ Exit code 0 means the server works end to end: the script exits 0 when `lint_con
 PowerShell (one line, no continuation characters):
 
 ```powershell
-python me-mcp/verify_stdio.py -- docker run -i --rm -v "${PWD}/me-lint/tests/fixtures/kya_cw_before:/work:ro" me-mcp
+python me-mcp/verify_stdio.py -- docker run -i --rm -e ME_LINT_ROOTS=/work -v "${PWD}/me-lint/tests/fixtures/kya_cw_before:/work:ro" me-mcp
 ```
 
 ## 3. Client configuration
@@ -96,7 +96,7 @@ python me-mcp/verify_stdio.py -- docker run -i --rm -v "${PWD}/me-lint/tests/fix
 For the Claude Code run, the exact command was:
 
 ```sh
-claude mcp add --scope project me-mcp -- docker run -i --rm -v /abs/path/to/contracts:/work:ro me-mcp
+claude mcp add --scope project me-mcp -- docker run -i --rm -e ME_LINT_ROOTS=/work -v /abs/path/to/contracts:/work:ro me-mcp
 ```
 
 ### Examples only (written from each client's documented format, NOT tested by us)
@@ -110,7 +110,7 @@ Replace `/abs/path/to/contracts` with your contract folder. On Windows use forwa
   "mcpServers": {
     "me-mcp": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
+      "args": ["run", "-i", "--rm", "-e", "ME_LINT_ROOTS=/work", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
     }
   }
 }
@@ -123,7 +123,7 @@ Replace `/abs/path/to/contracts` with your contract folder. On Windows use forwa
   "mcpServers": {
     "me-mcp": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
+      "args": ["run", "-i", "--rm", "-e", "ME_LINT_ROOTS=/work", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
     }
   }
 }
@@ -132,7 +132,7 @@ Replace `/abs/path/to/contracts` with your contract folder. On Windows use forwa
 **Claude Code** (tested, see above) - one command (`--scope project` writes a shared `.mcp.json`; without it the server is stored in your user-level Claude config):
 
 ```sh
-claude mcp add --scope project me-mcp -- docker run -i --rm -v /abs/path/to/contracts:/work:ro me-mcp
+claude mcp add --scope project me-mcp -- docker run -i --rm -e ME_LINT_ROOTS=/work -v /abs/path/to/contracts:/work:ro me-mcp
 ```
 
 or a project `.mcp.json`:
@@ -142,7 +142,7 @@ or a project `.mcp.json`:
   "mcpServers": {
     "me-mcp": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
+      "args": ["run", "-i", "--rm", "-e", "ME_LINT_ROOTS=/work", "-v", "/abs/path/to/contracts:/work:ro", "me-mcp"]
     }
   }
 }
@@ -180,6 +180,7 @@ With this variant, pass the real absolute path to `lint_contract` (not `/work`).
 
 ## Troubleshooting
 
+- **`refused: ME_LINT_ROOTS is not set`**: the server has no allowed root and refuses every lint call. Docker: add `-e ME_LINT_ROOTS=/work` and mount the contracts at `/work`. Native: set `ME_LINT_ROOTS` in the client's `env` (see above). A filesystem root (`/`, `C:\`) is never accepted as a root.
 - **`refused: '...' is outside the allowed lint roots`**: the path is not under `ME_LINT_ROOTS` (Docker image default `/work`). Mount the contract folder to `/work` and ask for `/work` or `/work/<sub>`.
 - **Client shows the server as failed / no tools**: run the docker command by hand in a terminal; it should print `me-mcp: chain=... rest=...` on stderr and wait for input. Check that the image `me-mcp` exists (`docker images me-mcp`) and Docker is running. Docker Desktop clients launched from a GUI sometimes lack `docker` on PATH: use the full path to `docker` in `command`.
 - **Windows path mangling in Git Bash**: set `MSYS_NO_PATHCONV=1`, or use `C:/...` paths in JSON configs.

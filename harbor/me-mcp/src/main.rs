@@ -42,6 +42,8 @@ struct LintArgs {
 #[derive(Clone)]
 struct Harbor {
     client: Arc<MeClient>,
+    /// per-process send total; Err when ME_SEND_TOTAL_CAP_UMEC is invalid (then every send is refused)
+    send_budget: Result<Arc<policy::SendBudget>, String>,
 }
 
 fn ok_json(v: serde_json::Value) -> Result<CallToolResult, McpError> {
@@ -67,7 +69,7 @@ impl Harbor {
         }
     }
 
-    #[tool(description = "Send umec on the Meta Earth TESTNET from the server's configured key. Testnet-only, max 100000 umec per call (fee capped separately at 100000 umec). Waits for inclusion and returns the tx result.")]
+    #[tool(description = "Send umec on the Meta Earth TESTNET from the server's configured key. Testnet-only, max 100000 umec per call (fee capped separately at 100000 umec), and at most 1000000 umec in total (amount + fee) per server process. Waits for inclusion and returns the tx result.")]
     async fn send_mec(&self, Parameters(a): Parameters<SendArgs>) -> Result<CallToolResult, McpError> {
         let fee = self.client.config.fee_for_gas(me_client::client::GAS_SEND);
         if let Err(e) = policy::check_chain(&self.client.config.chain_id)
@@ -76,13 +78,28 @@ impl Harbor {
         {
             return fail(e);
         }
+        let budget = match &self.send_budget {
+            Ok(b) => b.clone(),
+            Err(e) => return fail(e),
+        };
+        let cost = a.amount_umec as u128 + fee;
+        if let Err(e) = budget.reserve(cost) {
+            return fail(e);
+        }
         let signer = match Signer::from_env(&self.client.config.account_prefix) {
             Ok(s) => s,
-            Err(e) => return fail(e),
+            Err(e) => {
+                budget.release(cost);
+                return fail(e);
+            }
         };
         let hash = match self.client.send(&signer, &a.to, a.amount_umec as u128, "harbor/me-mcp").await {
             Ok(h) => h,
-            Err(e) => return fail(e),
+            Err(e) => {
+                // not accepted by the node (CheckTx failed or never sent): nothing was spent
+                budget.release(cost);
+                return fail(e);
+            }
         };
         match self.client.wait_tx(&hash, Duration::from_secs(60)).await {
             Ok(t) => ok_json(serde_json::json!({"from": signer.address(), "to": a.to, "amount_umec": a.amount_umec, "tx": t})),
@@ -92,7 +109,11 @@ impl Harbor {
 
     #[tool(description = "Static-check a CosmWasm contract crate for Meta Earth pitfalls (ME001 DID address not compared, ME002 non-whitelisted Stargate path, ME003 float risk, ME004 MEC 1e6 unit, ME005 low hardcoded fee). Returns the me-lint JSON report. Read-only; path must be inside the allowed lint roots.")]
     async fn lint_contract(&self, Parameters(a): Parameters<LintArgs>) -> Result<CallToolResult, McpError> {
-        let path = match policy::check_lint_path(&a.path, &policy::lint_roots()) {
+        let roots = match policy::lint_roots() {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let path = match policy::check_lint_path(&a.path, &roots) {
             Ok(p) => p,
             Err(e) => return fail(e),
         };
@@ -128,7 +149,14 @@ async fn main() -> Result<(), String> {
     let client = MeClient::new(Config::from_env()).map_err(|e| e.to_string())?;
     // stdout carries the protocol; log to stderr only.
     eprintln!("me-mcp: chain={} rest={}", client.config.chain_id, client.config.rest_url);
-    let service = Harbor { client: Arc::new(client) }.serve(stdio()).await.map_err(|e| e.to_string())?;
+    let send_budget = policy::send_total_cap(std::env::var(policy::SEND_TOTAL_CAP_ENV).ok().as_deref()).map(|c| Arc::new(policy::SendBudget::new(c)));
+    if let Err(e) = &send_budget {
+        eprintln!("me-mcp: send_mec disabled: {e}");
+    }
+    if std::env::var_os("ME_LINT_ROOTS").map(|v| v.is_empty()).unwrap_or(true) {
+        eprintln!("me-mcp: ME_LINT_ROOTS is not set: lint_contract will refuse every path");
+    }
+    let service = Harbor { client: Arc::new(client), send_budget }.serve(stdio()).await.map_err(|e| e.to_string())?;
     service.waiting().await.map_err(|e| e.to_string())?;
     Ok(())
 }

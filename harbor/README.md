@@ -34,7 +34,7 @@ REST only, no gRPC. Everything builds and runs inside a Linux container (see Bui
 | crate | kind | notes |
 |---|---|---|
 | `me-client` | lib | `Config`, `MeClient` (`get_did`, `get_sub_account_did`, `get_balance`, `get_account`, `send`, `execute_contract`, `get_tx`, `wait_tx`), `Signer`, typed `DidInfo` / `TxResult`. |
-| `me-mcp` | bin | Tools: `get_me_id_status(address)`, `send_mec(to, amount_umec)` (testnet chain-id only, cap 100000 umec), `get_tx(hash)`, `lint_contract(path)` (runs me-lint, path confined to `ME_LINT_ROOTS`). |
+| `me-mcp` | bin | Tools: `get_me_id_status(address)`, `send_mec(to, amount_umec)` (testnet chain-id only, cap 100000 umec per call, fee capped, 1000000 umec total per process), `get_tx(hash)`, `lint_contract(path)` (runs me-lint, path confined to `ME_LINT_ROOTS`). |
 | `me-lint` | lib + bin | Static safety checker for CosmWasm contracts targeting ME (rules ME001-ME005). No network access. |
 
 Contract crates are intentionally not included yet. Once the topic is decided, add CosmWasm crates
@@ -144,7 +144,7 @@ Known limits: ME001 matches functions and calls by name (no type resolution) and
 ### MCP tool `lint_contract(path)`
 
 Returns the me-lint JSON report. `path` is canonicalised (symlinks, `..`) and must lie inside `ME_LINT_ROOTS`
-(PATH-style list, default: the server's working directory), otherwise the call fails with `isError`.
+(PATH-style list, **required**: when it is unset every call is refused with a hint on how to set it; a filesystem root is never a valid root), otherwise the call fails with `isError`.
 Smoke test over stdio (initialize, tools/list, one lint call, one refused path): `python -X utf8 scripts/mcp_lint_smoke.py <repo_root> [contract_subdir]`.
 
 ### v4 notes
