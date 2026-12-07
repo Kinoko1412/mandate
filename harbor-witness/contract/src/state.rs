@@ -81,3 +81,5 @@ pub const EVENTS: Map<u64, Event> = Map::new("events");
 pub const COMMITS: Map<(u64, &str), Commit> = Map::new("commits");
 /// (event_id, buyer) -> license
 pub const LICENSES: Map<(u64, &Addr), License> = Map::new("licenses");
+/// (event_id, photo_sha256) -> DID that submitted it first
+pub const PHOTOS: Map<(u64, &str), String> = Map::new("photos");

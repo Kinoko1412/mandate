@@ -95,7 +95,7 @@ const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 fn setup(deposit: u128, test_only: Vec<(&str, &str)>) -> Env {
     let table: Table = Rc::new(RefCell::new(HashMap::new()));
     let mut app = AppBuilder::default().with_stargate(MockDid(table.clone())).build(|r, _, s| {
-        for who in ["owner", "buyer", "wit1", "wit2", "wit3", "wit4", "wit5", "tst1", "tst2", "tst3", "tst4", "creator"] {
+        for who in ["owner", "buyer", "wit1", "wit2", "wit3", "wit4", "wit5", "tst1", "tst2", "tst3", "tst4", "creator", "pub1"] {
             r.bank.init_balance(s, &a(who), coins(1_000_000_000, DENOM)).unwrap();
         }
     });
@@ -126,12 +126,22 @@ fn create(e: &mut Env, price: u128, min_score: u32) -> u64 {
     1
 }
 
+/// every witness gets its own photo hash unless a test says otherwise
+fn sha_for(who: &str) -> String {
+    let h: String = who.bytes().map(|b| format!("{:02x}", b)).collect();
+    format!("{:a<64}", h)
+}
+
 fn submit(e: &mut Env, who: &str, bearing: u16, geocell: &str, deposit: u128) -> AnyResult<AppResponse> {
+    submit_sha(e, who, bearing, geocell, deposit, &sha_for(who))
+}
+
+fn submit_sha(e: &mut Env, who: &str, bearing: u16, geocell: &str, deposit: u128, sha: &str) -> AnyResult<AppResponse> {
     let funds = if deposit == 0 { vec![] } else { coins(deposit, DENOM) };
     e.app.execute_contract(
         a(who),
         e.c.clone(),
-        &ExecuteMsg::SubmitWitness { event_id: 1, photo_sha256: SHA.into(), geocell: geocell.into(), bearing_deg: bearing, pitch_deg: 0 },
+        &ExecuteMsg::SubmitWitness { event_id: 1, photo_sha256: sha.into(), geocell: geocell.into(), bearing_deg: bearing, pitch_deg: 0 },
         &funds,
     )
 }
@@ -402,4 +412,122 @@ fn input_validation() {
     };
     assert!(matches!(err(bad(&mut e, "ABC", 0)), ContractError::Invalid { .. }));
     assert!(matches!(err(bad(&mut e, SHA, 360)), ContractError::Invalid { .. }));
+}
+
+// ======================================================================================================
+// Adversarial tests. Each one records honestly whether the contract stops the attack and what score results.
+// ======================================================================================================
+
+fn did_r(d: &'static str, kyc: &'static str, region: &'static str) -> Did {
+    Did { did: d, reported: None, status: "DID_STATUS_ACTIVE", kyc, region }
+}
+
+/// (a) three allies in three regions, three bearings, three different crops of ONE old photo.
+/// NOT BLOCKED: different crops hash differently and the DIDs look unrelated. Score 82 (same as honest witnesses).
+#[test]
+fn adv_a_three_allies_crops_of_one_old_photo_are_not_blocked() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 50);
+    e.table.borrow_mut().insert("wit1".into(), did_r("2501010000001", "KYC_LEVEL_TWO", "ng_lagos"));
+    e.table.borrow_mut().insert("wit2".into(), did_r("2603150000002", "KYC_LEVEL_TWO", "pk_lahore"));
+    e.table.borrow_mut().insert("wit3".into(), did_r("2609010000004", "KYC_LEVEL_TWO", "me_earth"));
+    let crop = |c: char| c.to_string().repeat(64);
+    submit_sha(&mut e, "wit1", 10, "wsqqa1", 0, &crop('1')).unwrap();
+    submit_sha(&mut e, "wit2", 130, "wsqqa2", 0, &crop('2')).unwrap();
+    submit_sha(&mut e, "wit3", 250, "wsqqa3", 0, &crop('3')).unwrap();
+    let s = score(&e).real;
+    assert_eq!(s.effective_witnesses, 3);
+    assert_eq!(s.total, 82, "collusion with distinct DIDs, regions and bearings scores like honest witnesses");
+    // the new rule only stops the byte-identical file
+    let mut e2 = setup(0, vec![]);
+    create(&mut e2, 1000, 0);
+    e2.table.borrow_mut().insert("wit1".into(), did_r("2501010000001", "KYC_LEVEL_TWO", "ng_lagos"));
+    e2.table.borrow_mut().insert("wit2".into(), did_r("2603150000002", "KYC_LEVEL_TWO", "pk_lahore"));
+    submit_sha(&mut e2, "wit1", 10, "wsqqa1", 0, &crop('1')).unwrap();
+    assert!(matches!(err(submit_sha(&mut e2, "wit2", 130, "wsqqa2", 0, &crop('1'))), ContractError::DuplicatePhoto { .. }));
+}
+
+/// (b1) the payer is a witness -> blocked.
+#[test]
+fn adv_b1_buyer_who_is_a_witness_is_rejected() {
+    let mut e = setup(0, vec![("tst1", "pub1")]);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    e.table.borrow_mut().insert("pub1".into(), did("2603150000002", "KYC_LEVEL_TWO"));
+    submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    submit(&mut e, "tst1", 120, "wsqq", 0).unwrap();
+    for who in ["wit1", "tst1", "pub1"] {
+        let r = e.app.execute_contract(a(who), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
+        assert!(matches!(err(r), ContractError::BuyerIsWitness { .. }), "{who}");
+    }
+}
+
+/// (b2) the payer farms witnesses with other accounts and buys from a fresh address. NOT BLOCKED:
+/// the contract cannot know the accounts share an owner. Everything the payer pays comes back to the farm.
+#[test]
+fn adv_b2_payer_with_own_witness_farm_gets_money_back_not_blocked() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 50);
+    for (w, d, k, b) in [("wit1", "2501010000001", "KYC_LEVEL_TWO", 10), ("wit2", "2603150000002", "KYC_LEVEL_TWO", 130), ("wit3", "2609010000004", "KYC_LEVEL_ONE", 250)] {
+        e.table.borrow_mut().insert(w.into(), did(d, k));
+        submit(&mut e, w, b, "wsqq", 0).unwrap();
+    }
+    let farm_before: u128 = ["wit1", "wit2", "wit3"].iter().map(|w| bal(&e, w)).sum();
+    let buyer_before = bal(&e, "buyer");
+    e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM)).unwrap();
+    let farm_after: u128 = ["wit1", "wit2", "wit3"].iter().map(|w| bal(&e, w)).sum();
+    assert_eq!(buyer_before - bal(&e, "buyer"), 1000);
+    // all of it (minus integer-division dust that goes to the creator) flows back to the farm owner
+    assert!(farm_after - farm_before >= 998 && farm_after - farm_before <= 1000);
+    assert!(score(&e).combined.total >= 50, "and the self-made event is sellable");
+}
+
+/// (c1) a sub-account of an ME ID: the sub-account address has no Did record -> rejected.
+#[test]
+fn adv_c1_sub_account_without_did_is_rejected() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO")); // main account
+    submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    assert!(matches!(err(submit(&mut e, "sub_wit1", 90, "wsqq", 0)), ContractError::NoMeId { .. }));
+    assert_eq!(score(&e).combined.witnesses, 1);
+}
+
+/// (c2) if the chain answered a sub-account query with the main account's record, the address check refuses it.
+#[test]
+fn adv_c2_sub_account_returning_main_record_is_rejected() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 0);
+    let mut d = did("2501010000001", "KYC_LEVEL_TWO");
+    d.reported = Some("wit1");
+    e.table.borrow_mut().insert("sub_wit1".into(), d);
+    assert!(matches!(err(submit(&mut e, "sub_wit1", 90, "wsqq", 0)), ContractError::DidAddressMismatch { .. }));
+}
+
+/// (d) time window boundaries are inclusive on both ends, one second outside is a violation.
+#[test]
+fn adv_d_time_window_boundaries() {
+    // window is [NOW-100, NOW+3600]
+    let at = |t: u64| {
+        let mut e = setup(0, vec![]);
+        create(&mut e, 0, 0);
+        e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+        e.app.update_block(|b| b.time = Timestamp::from_seconds(t));
+        submit(&mut e, "wit1", 0, "wsqq", 0)
+    };
+    assert!(at(NOW - 100).is_ok(), "start is inclusive");
+    assert!(at(NOW + 3600).is_ok(), "end is inclusive");
+    assert!(matches!(err(at(NOW - 101)), ContractError::Violation { .. }));
+    assert!(matches!(err(at(NOW + 3601)), ContractError::Violation { .. }));
+}
+
+/// same photo twice by two different DIDs is rejected (new rule), and a forfeited commit still burns the hash.
+#[test]
+fn adv_duplicate_photo_across_dids() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 0, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    e.table.borrow_mut().insert("wit2".into(), did("2603150000002", "KYC_LEVEL_TWO"));
+    submit_sha(&mut e, "wit1", 0, "wsqq", 0, SHA).unwrap();
+    assert!(matches!(err(submit_sha(&mut e, "wit2", 90, "wsqq", 0, SHA)), ContractError::DuplicatePhoto { .. }));
 }

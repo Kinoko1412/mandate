@@ -48,6 +48,12 @@ pub enum ContractError {
     #[error("objective violation (no deposit to forfeit, so the commit is rejected): {reason}")]
     Violation { reason: String },
 
+    #[error("photo sha256 {sha} was already submitted for event {event_id} by another witness")]
+    DuplicatePhoto { sha: String, event_id: u64 },
+
+    #[error("the buyer is a witness (or the borrowed-DID address of a witness) of event {event_id}")]
+    BuyerIsWitness { event_id: u64 },
+
     #[error("nothing to claim")]
     NothingToClaim {},
 

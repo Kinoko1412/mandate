@@ -14,7 +14,7 @@ use crate::msg::{
 use crate::scoring::{individual_points, infer_seniority, score};
 use crate::state::{
     Commit, CommitStatus, Config, Event, License, COMMITS, CONFIG, EVENTS, LICENSES, MAX_COMMITS_PER_EVENT, MAX_TEST_ONLY,
-    NEXT_EVENT_ID, TEST_ONLY_NOTICE,
+    NEXT_EVENT_ID, PHOTOS, TEST_ONLY_NOTICE,
 };
 
 const MAX_WINDOW_SECONDS: u64 = 7 * 86_400;
@@ -198,6 +198,10 @@ fn submit_witness(
     if COMMITS.has(deps.storage, (event_id, did_info.did.as_str())) {
         return Err(ContractError::DuplicateDid { did: did_info.did, event_id });
     }
+    // the same photo hash cannot be submitted twice for one event, even by different DIDs
+    if PHOTOS.has(deps.storage, (event_id, photo_sha256.as_str())) {
+        return Err(ContractError::DuplicatePhoto { sha: photo_sha256, event_id });
+    }
     let count = COMMITS.prefix(event_id).keys(deps.storage, None, None, Order::Ascending).count() as u32;
     if count >= MAX_COMMITS_PER_EVENT {
         return Err(ContractError::EventFull { event_id, max: MAX_COMMITS_PER_EVENT });
@@ -247,6 +251,7 @@ fn submit_witness(
         violation: violation.clone(),
     };
     COMMITS.save(deps.storage, (event_id, did_info.did.as_str()), &commit)?;
+    PHOTOS.save(deps.storage, (event_id, commit.photo_sha256.as_str()), &did_info.did)?;
 
     let mut res = Response::new()
         .add_attribute("action", "submit_witness")
@@ -280,6 +285,10 @@ fn buy_license(deps: DepsMut, _env: Env, info: MessageInfo, event_id: u64) -> Re
         return Err(ContractError::WrongPayment { expected: ev.license_price, got });
     }
     let commits = event_commits(deps.as_ref(), event_id)?;
+    // cheap anti-self-dealing: the payer cannot be a witness (or the address a witness borrowed its DID from)
+    if commits.iter().any(|c| c.witness == info.sender || c.did_address == info.sender.as_str()) {
+        return Err(ContractError::BuyerIsWitness { event_id });
+    }
     let valid: Vec<&Commit> = commits.iter().filter(|c| c.status == CommitStatus::Valid).collect();
     let sc = score(&valid);
     if valid.is_empty() {
