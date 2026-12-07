@@ -2,6 +2,8 @@
 
 ## HARBOR contest period, branch `harbor/base` (since `256e9dd`, the BEACON submission snapshot)
 
+- Artifacts = code 80 / code 81 builds: kya-cw `0922432…51da` (9e4674d, testnet code 80), witness `01d8d90…0194` (4870a91, testnet code 81); code 79 kya-cw build `aca7b1d…f8c9` is earlier/superseded. Wasm is rebuilt with optimizer 0.15.1, not committed.
+
 Compiled from `git log 256e9dd..HEAD` (22 commits). Entries below the horizontal rule are older, pre-contest history and are kept unchanged.
 
 ### me-lint (rules v1 to v4)

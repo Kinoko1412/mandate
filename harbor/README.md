@@ -33,6 +33,8 @@ Repository: https://github.com/Kinoko1412/mandate (private; reviewer access is g
      - rejected spend tx (owner without ME ID, included with code 5) `BCCEE080D4E63779B02E24C809D34288ADDBDCB646DC056661516AF0BEB68DDD`
      - contract `me1chmdaett2tessxyvy6zvcealchznls7h80eynn3fgxfcy6qludeqvn2nmd`
 
+Build artifacts: wasm files are not committed (`contracts/kya-cw/artifacts/` is git-ignored). Rebuild with cosmwasm optimizer 0.15.1; the deployed builds are reproducible from their commits: kya-cw code 80 = `092243252dbf3b92e058314c4836716dba84ed12e8f3a7359169d7c4190b51da` (commit 9e4674d), witness code 81 = `01d8d902f43b063fb5efd96bc570b87758e1bd3b81d0c8d4294708ad03fc0194` (harbor/witness 4870a91). The earlier kya-cw build (code 79, `aca7b1dce57643d1962aa80e30766fcbf6706d159e4870915dd504b38e47f8c9`) is superseded.
+
 CI workflow included (manual trigger): `.github/workflows/ci.yml` runs `cargo test`, the cosmwasm optimizer 0.15.1 build with sha256 in the job summary, `cosmwasm-check` 1.4.x and a me-lint self-scan. It only runs when started by hand (`workflow_dispatch`); nothing runs on push or pull request.
 
 License: TBD by the team before submission.
