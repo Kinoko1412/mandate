@@ -67,9 +67,13 @@ impl Harbor {
         }
     }
 
-    #[tool(description = "Send umec on the Meta Earth TESTNET from the server's configured key. Testnet-only, max 100000 umec per call. Waits for inclusion and returns the tx result.")]
+    #[tool(description = "Send umec on the Meta Earth TESTNET from the server's configured key. Testnet-only, max 100000 umec per call (fee capped separately at 100000 umec). Waits for inclusion and returns the tx result.")]
     async fn send_mec(&self, Parameters(a): Parameters<SendArgs>) -> Result<CallToolResult, McpError> {
-        if let Err(e) = policy::check_chain(&self.client.config.chain_id).and(policy::check_amount(a.amount_umec as u128, policy::MAX_SEND_UMEC)) {
+        let fee = self.client.config.fee_for_gas(me_client::client::GAS_SEND);
+        if let Err(e) = policy::check_chain(&self.client.config.chain_id)
+            .and(policy::check_amount(a.amount_umec as u128, policy::MAX_SEND_UMEC))
+            .and(policy::check_fee(fee))
+        {
             return fail(e);
         }
         let signer = match Signer::from_env(&self.client.config.account_prefix) {
