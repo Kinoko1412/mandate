@@ -1,0 +1,9 @@
+[package]
+name = "ica-plus-local-bad"
+version = "0.1.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cosmwasm-std = "2"

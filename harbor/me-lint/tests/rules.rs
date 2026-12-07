@@ -427,3 +427,74 @@ fn v5_offchain_crate_linked_into_contract_is_scanned() {
     assert!(!files.iter().any(|f| f.contains("deploy-only")), "{files:?}");
     assert!(r.findings.iter().all(|f| f.message.contains("depends on it")), "{:?}", r.findings);
 }
+
+// ---- v6: ME002 cross-chain (ICA) query paths; ME001 const flags, empty branches, debug_assert ----
+// The ME002 fixtures are synthetic (written for v6). The rule was designed after the fifth held-out corpus showed
+// 15 false positives from ICA host-query paths; no corpus source is used as a fixture.
+
+fn v6(name: &str) -> Report {
+    fixture(&format!("v6/{name}"))
+}
+fn me002(r: &Report) -> Vec<&me_lint::Finding> {
+    r.findings.iter().filter(|f| f.rule == "ME002").collect()
+}
+
+/// Paths packed into an ICA module-safe query (`AbciQueryRequest` / `MsgModuleQuerySafe`) run on the host chain,
+/// and a decoded answer enum with a `Stargate { path }` variant is not a query: no ME002.
+#[test]
+fn v6_ica_host_paths_are_not_local_stargate() {
+    let r = v6("me002_ica_host_paths_ok");
+    assert!(me002(&r).is_empty(), "{:?}", r.findings);
+}
+
+/// The same packer crate also queries this chain: those local Stargate queries are still checked, at the query.
+#[test]
+fn v6_local_query_in_ica_crate_is_still_checked() {
+    let r = v6("me002_ica_plus_local_bad");
+    let h = me002(&r);
+    assert_eq!(h.len(), 2, "{:?}", r.findings);
+    assert!(h.iter().any(|f| f.severity == me_lint::Severity::High && f.message.contains("/cosmos.bank.v1beta1.Query/SupplyOf")), "{h:?}");
+    assert!(h.iter().any(|f| f.confidence == me_lint::Confidence::Low && f.message.contains("not a compile-time constant")), "{h:?}");
+}
+
+/// Without a cross-chain packer nothing changes (v5 behaviour pinned: literal + two dynamic struct paths).
+#[test]
+fn v6_no_packer_crate_is_unchanged() {
+    let r = v6("me002_no_packer_bad");
+    let h = me002(&r);
+    assert_eq!(h.len(), 3, "{:?}", r.findings);
+    assert_eq!(h.iter().filter(|f| f.severity == me_lint::Severity::High).count(), 1, "{h:?}");
+}
+
+/// `const CHECK: bool = false` short-circuits like a literal; an `if cmp {}` with no effect and `debug_assert*`
+/// (compiled out of release wasm) are not checks either.
+#[test]
+fn v6_const_flag_empty_branch_debug_assert_are_not_checks() {
+    let mut missed = vec![];
+    for n in [
+        "me001_const_flag_false_bad",
+        "me001_const_flag_not_true_bad",
+        "me001_empty_if_bad",
+        "me001_empty_if_else_bad",
+        "me001_debug_assert_eq_bad",
+        "me001_debug_assert_bad",
+        "me001_debug_assert_ne_bad",
+    ] {
+        let r = v6(n);
+        let ok = r.findings.iter().any(|f| f.rule == "ME001" && f.severity == me_lint::Severity::High) && r.findings.iter().all(|f| f.rule == "ME001");
+        if !ok {
+            missed.push(n);
+        }
+    }
+    assert!(missed.is_empty(), "no high ME001 for: {missed:?}");
+}
+
+/// Controls: a `true` constant, a constant whose value depends on cfg, an empty then-branch with an erroring else,
+/// and `assert_eq!` (kept in release) are still checks.
+#[test]
+fn v6_live_checks_are_kept() {
+    for n in ["me001_const_flag_true_ok", "me001_const_flag_cfg_ok", "me001_empty_then_else_err_ok", "me001_assert_eq_ok"] {
+        let r = v6(n);
+        assert!(r.findings.is_empty(), "{n}: {:?}", r.findings);
+    }
+}
