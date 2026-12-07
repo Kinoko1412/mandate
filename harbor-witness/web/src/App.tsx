@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { DIRECTORY, EVENTS, NOW, mk } from './data.ts';
+import { DIRECTORY, EVENTS, NOW, OLD_CLIP_SHA, SEEN_BEFORE, mk } from './data.ts';
 import type { EventRec } from './data.ts';
 import { score } from './scoring.ts';
 import type { Commit, Score } from './scoring.ts';
@@ -87,6 +87,7 @@ export function App() {
   function submit() {
     const d = DIRECTORY[didIdx];
     if (!hash) return setMsg({ ok: false, text: 'Choose a photo first: its sha256 is computed in this browser; the photo never leaves it.' });
+    if (SEEN_BEFORE[hash]) return setMsg({ ok: false, text: `Flagged: this sha256 already appeared in an ${SEEN_BEFORE[hash]} (cross-event reuse is an indexer / UI check; the contract itself enforces the time window and one DID per event). No independent witness, score stays 0.` });
     if (!d.did) return setMsg({ ok: false, text: 'Rejected (NoMeId): this account has no ME ID, so the commit does not count. Score unchanged.' });
     if (ev.commits.some((c) => c.did === d.did)) return setMsg({ ok: false, text: `Rejected (DuplicateDid): DID ${d.did} already witnessed this event.` });
     if (!geocell.startsWith(ev.geocell)) return setMsg({ ok: false, text: 'Objective violation (geocell_outside_event): with a deposit this would be forfeited.' });
@@ -102,6 +103,7 @@ export function App() {
     <div class="app">
       <header>
         <h1>Witness Quorum <span>v2</span></h1>
+        <div class="fict">FICTIONAL DEMO SCENARIO: an invented election-day polling-station vote-count dispute. No real election, place or person.</div>
         <div class="banner">TEST ONLY: the team holds 1 real ME ID. Witnesses marked T use borrowed public DIDs and are not independent humans. Their score is shown separately.</div>
       </header>
       <main>
@@ -128,6 +130,7 @@ export function App() {
           </div>
           <div class="card">
             <h2>Submit a witness commit</h2>
+            {ev.id === 1 && <p class="fine">Act 1 sample: <button class="lnk" onClick={() => setHash(OLD_CLIP_SHA)}>use the old clip's hash</button> (pretends this file was seen in an earlier event).</p>}
             <label>Photo (sha256 computed locally)<input type="file" accept="image/*" onChange={(e) => onFile((e.target as HTMLInputElement).files?.[0] ?? null)} /></label>
             <code class="hash">{hash || (file ? 'hashing...' : 'sha256: -')}</code>
             <div class="row">

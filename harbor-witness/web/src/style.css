@@ -34,3 +34,6 @@ button.primary { background:var(--acc); color:#001a33; border:0; border-radius:6
 table.bd { width:100%; border-collapse:collapse; margin-top:6px; } .bd td { padding:3px 0; border-bottom:1px solid var(--line); } .bd td:last-child { text-align:right; }
 .reason { color:#ffd479; margin:6px 0 0; font-size:12px; } .fine { color:var(--mut); font-size:11px; }
 @media (max-width: 1000px) { main { grid-template-columns:1fr; } }
+
+.fict { background:#2b1236; border:1px solid #c084fc; color:#e9c8ff; padding:6px 12px; border-radius:6px; font-weight:700; letter-spacing:.04em; margin-bottom:6px; }
+button.lnk { background:none; border:0; color:var(--acc); text-decoration:underline; cursor:pointer; padding:0; font:inherit; }

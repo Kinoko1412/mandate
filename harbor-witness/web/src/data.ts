@@ -21,24 +21,28 @@ export function mk(did: string, o: Partial<Commit> & { test_only?: boolean; kyc?
 
 // The first event mirrors the real run on testnet (code_id 74); the other three are local simulations of the demo acts.
 export const EVENTS: EventRec[] = [
-  { id: 1, title: 'Act 1 - single AI image', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
-    note: 'An AI-generated image has no ME ID behind it: the contract rejects the commit (NoMeId), so the score stays 0.', commits: [] },
-  { id: 2, title: 'Act 2 - staged by teammates', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
-    note: 'Three accounts whose DID numbers carry the same date, same bearing: counted as ONE effective witness.',
+  { id: 1, title: 'Act 1 - old photo passed off as "today at this polling station"', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
+    note: 'Fictional election-day dispute at a polling station. A clip from an earlier event is claimed to be taken here today. Its sha256 already appeared in another event, and its time is outside this event window (the contract flags outside_time_window). Nobody independent witnessed it, so the score is 0. Use the form below with the sample hash to try it.', commits: [] },
+  { id: 2, title: 'Act 2 - one camp stages "witnesses"', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
+    note: 'Fictional: three accounts from one party office, DID numbers carry the same date, all filming the same ballot table from the same side: counted as ONE effective witness.',
     commits: [mk('2611270190601', { bearing_deg: 20 }), mk('2611270190602', { bearing_deg: 40 }), mk('2611270190603', { bearing_deg: 60 })] },
-  { id: 3, title: 'Act 3 - independent angles', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
-    note: 'Five unrelated DIDs, four directions, two regions: high score, license can be bought.',
+  { id: 3, title: 'Act 3 - unrelated voters, many angles', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
+    note: 'Fictional: five unrelated voters and observers film the vote count from four directions in two regions: high score, the license can be bought.',
     commits: [
       mk('2501010000001', { kyc: 2, bearing_deg: 10 }), mk('2603150000002', { kyc: 2, bearing_deg: 100 }),
       mk('2606200000003', { kyc: 1, bearing_deg: 200, region: 'ng_lagos' }), mk('2609010000004', { kyc: 2, bearing_deg: 300 }),
       mk('2611010000005', { kyc: 1, bearing_deg: 45 })] },
   { id: 4, title: 'ON-CHAIN run (testnet, code 74): 1 real + 2 TEST ONLY', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60, onchain: true,
-    note: 'Real run: shop owner DID 2611270190602 plus two borrowed public DIDs (TEST ONLY). Score and payout verified on testnet.',
+    note: 'Fictional polling-station scenario, real contract run: shop owner DID 2611270190602 plus two borrowed public DIDs (TEST ONLY). Score and payout verified on testnet.',
     commits: [
       mk('2611270190602', { witness: 'me1hxf7...nrglaw7c', kyc: 1, bearing_deg: 10, committed_at: NOW }),
       mk('2603021194382', { witness: 'me1hjgw8...ggvj70w5rq7', test_only: true, kyc: 2, bearing_deg: 130, committed_at: NOW + 10 }),
       mk('2602273538161', { witness: 'me1kv3fd...wnnslyap443a', test_only: true, kyc: 1, bearing_deg: 250, committed_at: NOW + 20 })] },
 ];
+
+// Hash of an old clip that already appeared in an earlier event (used by Act 1).
+export const OLD_CLIP_SHA = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+export const SEEN_BEFORE: Record<string, string> = { [OLD_CLIP_SHA]: 'earlier event, 2023-02-25 (fictional)' };
 
 // Simulated ME ID directory for the submit form (the real contract asks the chain).
 export const DIRECTORY: { did: string; label: string; kyc: number; test_only: boolean; region: string }[] = [
