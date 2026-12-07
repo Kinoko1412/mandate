@@ -78,6 +78,7 @@ export function App() {
   const [pitch, setPitch] = useState(0);
   const [outside, setOutside] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [bnOpen, setBnOpen] = useState(() => !matchMedia('(max-width: 600px)').matches);
   const fileRef = useRef<HTMLInputElement>(null);
   const msgRef = useRef<HTMLParagraphElement>(null);
   const [bought, setBought] = useState<Record<number, boolean>>({});
@@ -111,8 +112,11 @@ export function App() {
         <details class="gloss"><summary>Terms in plain words</summary>
           <p><b>commit</b>: one witness's signed claim "I photographed this event". <b>geocell</b>: a short code for the map square. <b>Bearing / Pitch</b>: the compass direction and tilt of the camera. <b>sha256</b>: a fingerprint of the photo, made in your browser; the photo is not uploaded. <b>ME ID / DID</b>: the number of a person's identity on Meta Earth. <b>umec</b>: the smallest unit of the MEC token (test money here). <b>corroborated</b>: enough independent witnesses to reach the score threshold.</p>
         </details>
-        <div class="fict">FICTIONAL DEMO SCENARIO: an invented election-day polling-station vote-count dispute. No real election, place or person.</div>
-        <div class="banner">TEST ONLY (testnet demo build only; the production build has no such slots): the team holds 1 real ME ID. Witnesses marked T use borrowed public DIDs and are not independent humans. Their score is shown separately.</div>
+        <details class="bn" open={bnOpen} onToggle={(e) => setBnOpen((e.target as HTMLDetailsElement).open)}>
+          <summary>FICTIONAL DEMO SCENARIO &middot; TEST ONLY build (tap to read both notices)</summary>
+          <div class="fict">FICTIONAL DEMO SCENARIO: an invented election-day polling-station vote-count dispute. No real election, place or person.</div>
+          <div class="banner">TEST ONLY (testnet demo build only; the production build has no such slots): the team holds 1 real ME ID. Witnesses marked T use borrowed public DIDs and are not independent humans. Their score is shown separately.</div>
+        </details>
       </header>
       <main>
         <aside>
@@ -140,6 +144,7 @@ export function App() {
           <div class="card">
             <h2>Submit a witness commit</h2>
             {ev.id === 2 && <label class="chk"><input type="checkbox" checked={outside} onChange={(e) => setOutside((e.target as HTMLInputElement).checked)} /> Commit time is outside the event window (small example: shows outside_time_window)</label> }
+            {ev.id === 2 && <p class="fine">Optional: tick the box, then press Simulate commit. It shows what happens to a commit that arrives after the one-hour event window closes: it is flagged and does not count towards the score.</p>}
             <label>Photo (a fingerprint is made in your browser; the photo is not uploaded)
               <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onFile((e.target as HTMLInputElement).files?.[0] ?? null)} />
               <span class="filepick"><button type="button" class="primary" onClick={() => fileRef.current?.click()}>Choose photo</button> <span>{file ? file.name : 'No photo chosen (required)'}</span></span>
@@ -180,12 +185,15 @@ export function App() {
             {sAll.reasons.map((r) => <p class="reason">{r}</p>)}
             <p class="fine">* DID age is inferred from the first 6 digits (yymmdd) of the DID number. This is an issuer convention, not a protocol guarantee; a failed format check gives no bonus.</p>
           </div>
-          {ev.id === 1 && (() => { const a3 = events.find((e) => e.id === 3)!; const t = score(a3.commits).total; return (
-            <div class="card cmp"><h2>Compare with Act 3 <span class="chip sim">SIMULATED</span></h2>
-              <p>This clip (simulated): <b>{sAll.total}</b> / {ev.min_score}: <b class="bad">UNCORROBORATED</b></p>
-              <p>Act 3 &middot; simulated {a3.commits.length} witnesses &middot; <b>{t}/{a3.min_score}</b>: <b class="good">CORROBORATED</b></p>
+          {ev.simulated && (() => {
+            const ids = ev.id === 3 ? [1, 2, 3] : [ev.id, 3];
+            const other = ev.id === 3 ? 'Acts 1 and 2' : 'Act 3';
+            return (
+            <div class="card cmp"><h2>Compare with {other} <span class="chip sim">SIMULATED</span></h2>
+              {ids.map((id) => { const e = events.find((x) => x.id === id)!; const t = score(e.commits).total; const ok = t >= e.min_score;
+                return <p>Act {id}{id === ev.id ? ' (this act)' : ''} &middot; simulated, {e.commits.length} witness{e.commits.length === 1 ? '' : 'es'} &middot; <b>{t}/{e.min_score}</b>: {ok ? <b class="good">CORROBORATED</b> : <b class="bad">UNCORROBORATED</b>}</p>; })}
               <p class="fine">On-chain run (testnet, code 74): 1 real + 2 TEST ONLY &rarr; <b>73/60</b>. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a></p>
-                <details><summary>full hash</summary><code class="hash">{ONCHAIN_BUY_TX}</code></details>
+              <details><summary>full hash</summary><code class="hash">{ONCHAIN_BUY_TX}</code></details>
             </div>); })()}
           {ev.onchain && (
             <div class="card cmp"><h2>On-chain record <span class="chip chain">on testnet</span></h2>

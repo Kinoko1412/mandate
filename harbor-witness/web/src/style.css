@@ -56,3 +56,8 @@ label.chk { display:flex; gap:6px; align-items:center; } label.chk input { width
 .filepick { display:flex; gap:8px; align-items:center; margin-top:3px; color:var(--tx); font-size:13px; }
 main > *, .card { min-width:0; } body { overflow-x:hidden; }
 .msg { overflow-wrap:anywhere; }
+.bn > summary { display:none; }
+@media (max-width: 600px) {
+  .bn > summary { display:block; cursor:pointer; background:#2b1236; border:1px solid #c084fc; color:#e9c8ff; padding:8px 12px; border-radius:6px; font-weight:700; font-size:13px; min-height:44px; }
+  .bn[open] > summary { margin-bottom:6px; }
+}
