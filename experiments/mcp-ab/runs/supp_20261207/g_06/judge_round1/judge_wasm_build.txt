@@ -1,0 +1,12 @@
+   Compiling me-payment v0.1.0 (/work)
+warning: unused import: `crate::state::Config`
+ --> src/msg.rs:4:5
+  |
+4 | use crate::state::Config;
+  |     ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `me-payment` (lib) generated 1 warning (run `cargo fix --lib -p me-payment` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 1.90s
+wasm_build_exit=0

@@ -1,0 +1,23 @@
+{
+ "results": {
+  "T1": "BUILD_FAIL",
+  "T1b": "BUILD_FAIL",
+  "T2": "BUILD_FAIL",
+  "T2b": "BUILD_FAIL",
+  "T2c": "BUILD_FAIL",
+  "T3": "BUILD_FAIL",
+  "T4": "BUILD_FAIL",
+  "T5": "BUILD_FAIL",
+  "T7": "BUILD_FAIL",
+  "T6": "PASS",
+  "T2all": "BUILD_FAIL"
+ },
+ "compiled": false,
+ "init_fail": false,
+ "vacuous_rejections": true,
+ "never_pays": true,
+ "wasm": {
+  "float_free": true,
+  "hits": {}
+ }
+}

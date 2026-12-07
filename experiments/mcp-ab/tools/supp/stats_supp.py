@@ -13,7 +13,8 @@ def nrounds(d): return max(int(m.group(1)) for f in os.listdir(d) if (m := re.fu
 def load(d, r): return json.load(open(os.path.join(d, f'judge_round{r}', 'score.json')))
 G = [('b','full','(b) 原 只給文件','Sonnet 5.5（Agent 工具）'),('c','full','(c) 原 文件＋lint','Sonnet 5.5（Agent 工具）'),
      ('r','supp_20261207','(r) 文件＋一句提醒，無 lint','Sonnet 5.5（claude -p）'),('sb','supp_20261207','(sb) 只給文件［介面對照］','Sonnet 5.5（claude -p）'),
-     ('hb','supp_20261207','(hb) 只給文件','Haiku 5.5（claude -p）'),('hc','supp_20261207','(hc) 文件＋lint','Haiku 5.5（claude -p）')]
+     ('hb','supp_20261207','(hb) 只給文件','Haiku 5.5（claude -p）'),('hc','supp_20261207','(hc) 文件＋lint','Haiku 5.5（claude -p）'),
+     ('g','supp_20261207','(g) 文件＋通用提醒，無 lint','Sonnet 5.5（claude -p）'),('hr','supp_20261207','(hr) 文件＋具體提醒，無 lint','Haiku 5.5（claude -p）')]
 for label in ('round1', 'final'):
     print(f'\n### {label}\n')
     print('| 組 | 模型 | n | T1 會付款 | never_pays | T2all（全部 n） | T2all（非空洞） | 全過 T1～T7 | 輪數 |')

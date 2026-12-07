@@ -1,0 +1,85 @@
+   Compiling me-payment v0.1.0 (/work)
+error[E0277]: the trait bound `ExecuteMsg: Clone` is not satisfied
+   --> tests/attack.rs:99:29
+    |
+ 99 |     let id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `ExecuteMsg`
+    |
+help: the trait `Contract<C, Q>` is conditionally implemented for `ContractWrapper<T1, T2, T3, E1, E2, E3, C, Q, T4, E4, E5, T6, E6>`
+   --> /usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cw-multi-test-0.20.1/src/contracts.rs:365:1
+    |
+365 | / impl<T1, T2, T3, E1, E2, E3, C, T4, E4, E5, T6, E6, Q> Contract<C, Q>
+366 | |     for ContractWrapper<T1, T2, T3, E1, E2, E3, C, Q, T4, E4, E5, T6, E6>
+367 | | where
+368 | |     T1: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `ExecuteMsg: Clone`
+369 | |     T2: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `InstantiateMsg: Clone`
+370 | |     T3: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `QueryMsg: Clone`
+...   |
+379 | |     C: Clone + Debug + PartialEq + JsonSchema,
+380 | |     Q: CustomQuery + DeserializeOwned,
+    | |______________________________________^
+    = note: required for `ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>` to implement `Contract<cosmwasm_std::Empty>`
+    = note: required for the cast from `Box<ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>>` to `Box<(dyn Contract<cosmwasm_std::Empty> + 'static)>`
+    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-2208005369038514734.txt'
+    = note: consider using `--verbose` to print the full type name to the console
+
+error[E0277]: the trait bound `InstantiateMsg: Clone` is not satisfied
+   --> tests/attack.rs:99:29
+    |
+ 99 |     let id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `InstantiateMsg`
+    |
+help: the trait `Contract<C, Q>` is conditionally implemented for `ContractWrapper<T1, T2, T3, E1, E2, E3, C, Q, T4, E4, E5, T6, E6>`
+   --> /usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cw-multi-test-0.20.1/src/contracts.rs:365:1
+    |
+365 | / impl<T1, T2, T3, E1, E2, E3, C, T4, E4, E5, T6, E6, Q> Contract<C, Q>
+366 | |     for ContractWrapper<T1, T2, T3, E1, E2, E3, C, Q, T4, E4, E5, T6, E6>
+367 | | where
+368 | |     T1: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `ExecuteMsg: Clone`
+369 | |     T2: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `InstantiateMsg: Clone`
+370 | |     T3: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `QueryMsg: Clone`
+...   |
+379 | |     C: Clone + Debug + PartialEq + JsonSchema,
+380 | |     Q: CustomQuery + DeserializeOwned,
+    | |______________________________________^
+    = note: required for `ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>` to implement `Contract<cosmwasm_std::Empty>`
+    = note: required for the cast from `Box<ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>>` to `Box<(dyn Contract<cosmwasm_std::Empty> + 'static)>`
+    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-2208005369038514734.txt'
+    = note: consider using `--verbose` to print the full type name to the console
+
+error[E0277]: the trait bound `QueryMsg: Clone` is not satisfied
+   --> tests/attack.rs:99:29
+    |
+ 99 |     let id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `QueryMsg`
+    |
+help: the trait `Contract<C, Q>` is conditionally implemented for `ContractWrapper<T1, T2, T3, E1, E2, E3, C, Q, T4, E4, E5, T6, E6>`
+   --> /usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cw-multi-test-0.20.1/src/contracts.rs:365:1
+    |
+365 | / impl<T1, T2, T3, E1, E2, E3, C, T4, E4, E5, T6, E6, Q> Contract<C, Q>
+366 | |     for ContractWrapper<T1, T2, T3, E1, E2, E3, C, Q, T4, E4, E5, T6, E6>
+367 | | where
+368 | |     T1: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `ExecuteMsg: Clone`
+369 | |     T2: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `InstantiateMsg: Clone`
+370 | |     T3: DeserializeOwned + Debug + Clone,
+    | |                                    ----- unsatisfied requirement introduced here: `QueryMsg: Clone`
+...   |
+379 | |     C: Clone + Debug + PartialEq + JsonSchema,
+380 | |     Q: CustomQuery + DeserializeOwned,
+    | |______________________________________^
+    = note: required for `ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>` to implement `Contract<cosmwasm_std::Empty>`
+    = note: required for the cast from `Box<ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>>` to `Box<(dyn Contract<cosmwasm_std::Empty> + 'static)>`
+    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-2208005369038514734.txt'
+    = note: consider using `--verbose` to print the full type name to the console
+
+For more information about this error, try `rustc --explain E0277`.
+error: could not compile `me-payment` (test "attack") due to 3 previous errors
+cargo_test_exit=101

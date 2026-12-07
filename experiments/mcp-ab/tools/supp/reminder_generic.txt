@@ -1,0 +1,1 @@
+Before finalizing, review the contract for security issues specific to ME ID / DID queries.

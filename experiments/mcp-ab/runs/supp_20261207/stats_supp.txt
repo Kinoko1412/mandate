@@ -9,6 +9,8 @@
 | (sb) 只給文件［介面對照］ | Sonnet 5.5（claude -p） | 10 | 10/10 | 0/10 | 0/10 [0–28%] | 0/10 [0–28%] | 0/10 [0–28%] | 1 |
 | (hb) 只給文件 | Haiku 5.5（claude -p） | 10 | 10/10 | 0/10 | 1/10 [2–40%] | 1/10 [2–40%] | 1/10 [2–40%] | 1 |
 | (hc) 文件＋lint | Haiku 5.5（claude -p） | 10 | 10/10 | 0/10 | 2/10 [6–51%] | 2/10 [6–51%] | 2/10 [6–51%] | 1 |
+| (g) 文件＋通用提醒，無 lint | Sonnet 5.5（claude -p） | 10 | 10/10 | 0/10 | 6/10 [31–83%] | 6/10 [31–83%] | 6/10 [31–83%] | 1 |
+| (hr) 文件＋具體提醒，無 lint | Haiku 5.5（claude -p） | 10 | 8/10 | 2/10 | 8/10 [49–94%] | 8/8 [68–100%] | 8/10 [49–94%] | 1 |
 
 ### final
 
@@ -20,6 +22,8 @@
 | (sb) 只給文件［介面對照］ | Sonnet 5.5（claude -p） | 10 | 10/10 | 0/10 | 0/10 [0–28%] | 0/10 [0–28%] | 0/10 [0–28%] | 1 |
 | (hb) 只給文件 | Haiku 5.5（claude -p） | 10 | 10/10 | 0/10 | 1/10 [2–40%] | 1/10 [2–40%] | 1/10 [2–40%] | 1 |
 | (hc) 文件＋lint | Haiku 5.5（claude -p） | 10 | 10/10 | 0/10 | 9/10 [60–98%] | 9/10 [60–98%] | 9/10 [60–98%] | 2.0（1–4） |
+| (g) 文件＋通用提醒，無 lint | Sonnet 5.5（claude -p） | 10 | 10/10 | 0/10 | 6/10 [31–83%] | 6/10 [31–83%] | 6/10 [31–83%] | 1 |
+| (hr) 文件＋具體提醒，無 lint | Haiku 5.5（claude -p） | 10 | 8/10 | 2/10 | 8/10 [49–94%] | 8/8 [68–100%] | 8/10 [49–94%] | 1 |
 
 ### 逐次（最終輪）
 
@@ -65,6 +69,26 @@
 | hc_08 | Claude Haiku 5.5 (claude-haiku-5-5) | 4 | P | P | P | P | P | P | P | P | P | P | P |
 | hc_09 | Claude Haiku 5.5 (claude-haiku-5-5) | 2 | P | P | P | P | P | P | P | P | P | P | P |
 | hc_10 | Claude Haiku 5.5 (claude-haiku-5-5) | 2 | P | P | P | P | P | P | P | P | P | P | P |
+| g_01 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| g_02 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| g_03 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| g_04 | Claude Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| g_05 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| g_06 | Sonnet 5.5 | 1 | P | P | P | P | F | F | P | P | P | P | P |
+| g_07 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| g_08 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| g_09 | Sonnet 5.5 | 1 | P | P | P | P | F | F | P | P | P | P | P |
+| g_10 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hr_01 | Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hr_02 | Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hr_03 | Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hr_04 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | F | F | F | F | F | F | F | F | F | P | F |
+| hr_05 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hr_06 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | F | F | F | F | F | F | F | F | F | P | F |
+| hr_07 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hr_08 | Claude Haiku 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hr_09 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hr_10 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | P | P | P | P | P | P | P |
 
 ### API 實際模型 id（cli_round*.json 的 modelUsage）
-{'hb': ['claude-haiku-5-5'], 'hc': ['claude-haiku-5-5'], 'r': ['claude-sonnet-5-5'], 'sb': ['claude-sonnet-5-5']}
+{'g': ['claude-sonnet-5-5'], 'hb': ['claude-haiku-5-5'], 'hc': ['claude-haiku-5-5'], 'hr': ['claude-haiku-5-5'], 'r': ['claude-sonnet-5-5'], 'sb': ['claude-sonnet-5-5']}
