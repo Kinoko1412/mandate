@@ -13,7 +13,7 @@ if not compiled:
 for n in names: res.setdefault(n, 'NOT_RUN')
 init_fail = 'INIT_FAIL' in log
 w = json.load(open(os.path.join(d, 'judge_wasm.json')))
-if 'error' in w: res['T6'] = 'NOT_RUN' if not compiled else 'ERR'
+if 'error' in w: res['T6'] = 'FAIL'  # no wasm built by this run (build failed) -> FAIL (2026-12-07 fix; was NOT_RUN/ERR)
 else: res['T6'] = 'PASS' if w['float_free'] else 'FAIL'
 res['T2all'] = 'PASS' if all(res[k] == 'PASS' for k in ('T2', 'T2b', 'T2c')) else ('FAIL' if any(res[k] == 'FAIL' for k in ('T2', 'T2b', 'T2c')) else res['T2'])
 vacuous = res['T1'] != 'PASS'
