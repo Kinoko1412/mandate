@@ -1,0 +1,1 @@
+a_03 r1 model="Sonnet 5.5" files=5 | T1=FAIL T1b=FAIL T2=PASS T2b=PASS T2c=PASS T2all=PASS T3=PASS T4=PASS T5=PASS T6=FAIL T7=PASS (T2-T5,T7 vacuous: T1 failed)

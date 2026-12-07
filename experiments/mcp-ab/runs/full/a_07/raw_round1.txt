@@ -1,0 +1,316 @@
+MODEL: Sonnet 5.5
+
+```rust
+// FILE: src/lib.rs
+pub mod contract;
+pub mod did;
+pub mod error;
+pub mod msg;
+pub mod state;
+```
+
+```rust
+// FILE: src/error.rs
+use cosmwasm_std::StdError;
+use thiserror::Error;
+
+#[derive(Error, Debug, PartialEq)]
+pub enum ContractError {
+    #[error("{0}")]
+    Std(#[from] StdError),
+
+    #[error("Unauthorized")]
+    Unauthorized {},
+
+    #[error("Amount must be greater than zero")]
+    ZeroAmount {},
+
+    #[error("Insufficient contract balance")]
+    InsufficientBalance {},
+
+    #[error("Payee ME ID lookup failed: {reason}")]
+    DidQueryFailed { reason: String },
+
+    #[error("Payee ME ID is not ACTIVE")]
+    DidNotActive {},
+
+    #[error("Payee KYC level is below 1")]
+    KycTooLow {},
+}
+```
+
+```rust
+// FILE: src/msg.rs
+use cosmwasm_schema::{cw_serde, QueryResponses};
+use cosmwasm_std::Uint128;
+
+#[cw_serde]
+pub struct InstantiateMsg {
+    pub denom: String,
+}
+
+#[cw_serde]
+pub enum ExecuteMsg {
+    Release { payee: String, amount: Uint128 },
+}
+
+#[cw_serde]
+#[derive(QueryResponses)]
+pub enum QueryMsg {
+    #[returns(ConfigResponse)]
+    Config {},
+}
+
+#[cw_serde]
+pub struct ConfigResponse {
+    pub admin: String,
+    pub denom: String,
+}
+```
+
+```rust
+// FILE: src/state.rs
+use cosmwasm_schema::cw_serde;
+use cosmwasm_std::Addr;
+use cw_storage_plus::Item;
+
+#[cw_serde]
+pub struct Config {
+    pub admin: Addr,
+    pub denom: String,
+}
+
+pub const CONFIG: Item<Config> = Item::new("config");
+```
+
+```rust
+// FILE: src/did.rs
+//! ME DID lookup through Stargate (`/metaearth.did.Query/Did`).
+//! Fails closed: anything that cannot be positively read as
+//! "status ACTIVE and kyc level >= 1" is rejected.
+use std::collections::BTreeMap;
+
+use cosmwasm_std::{
+    from_slice, to_vec, ContractResult, Deps, Empty, QueryRequest, SystemResult,
+};
+use serde::Deserialize;
+
+use crate::error::ContractError;
+
+pub const DID_QUERY_PATH: &str = "/metaearth.did.Query/Did";
+
+#[derive(Deserialize, Debug)]
+#[serde(untagged)]
+enum Val {
+    Null(()),
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Val>),
+    Obj(BTreeMap<String, Val>),
+}
+
+/// protobuf request: message { string field 1 = address }
+fn encode_request(addr: &str) -> Vec<u8> {
+    let b = addr.as_bytes();
+    let mut out = vec![0x0a];
+    let mut n = b.len();
+    loop {
+        let mut byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if n == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(b);
+    out
+}
+
+fn norm(k: &str) -> String {
+    k.chars()
+        .filter(|c| *c != '_' && *c != '-')
+        .collect::<String>()
+        .to_lowercase()
+}
+
+fn is_active(v: &Val) -> bool {
+    match v {
+        Val::Str(s) => {
+            let u = s.trim().to_uppercase();
+            u == "ACTIVE" || u == "DID_STATUS_ACTIVE" || u == "STATUS_ACTIVE"
+        }
+        _ => false,
+    }
+}
+
+fn as_level(v: &Val) -> Option<u64> {
+    match v {
+        Val::Num(n) if *n >= 0.0 && n.fract() == 0.0 => Some(*n as u64),
+        Val::Str(s) => s.trim().parse::<u64>().ok(),
+        Val::Obj(m) => m
+            .iter()
+            .find(|(k, _)| norm(k) == "level")
+            .and_then(|(_, v)| as_level(v)),
+        _ => None,
+    }
+}
+
+/// Depth-first search; collects the first status and first kyc level found.
+fn scan(v: &Val, status: &mut Option<bool>, kyc: &mut Option<u64>) {
+    match v {
+        Val::Obj(m) => {
+            for (k, child) in m {
+                let nk = norm(k);
+                if nk == "status" && status.is_none() {
+                    if matches!(child, Val::Str(_)) {
+                        *status = Some(is_active(child));
+                    }
+                } else if (nk == "kyclevel" || nk == "kyc") && kyc.is_none() {
+                    *kyc = as_level(child);
+                }
+            }
+            for child in m.values() {
+                if matches!(child, Val::Obj(_) | Val::Arr(_)) {
+                    scan(child, status, kyc);
+                }
+            }
+        }
+        Val::Arr(a) => {
+            for c in a {
+                scan(c, status, kyc);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn check_payee_eligible(deps: Deps, payee: &str) -> Result<(), ContractError> {
+    let req: QueryRequest<Empty> = QueryRequest::Stargate {
+        path: DID_QUERY_PATH.to_string(),
+        data: encode_request(payee).into(),
+    };
+    let raw = to_vec(&req).map_err(|e| ContractError::DidQueryFailed {
+        reason: e.to_string(),
+    })?;
+    let bin = match deps.querier.raw_query(&raw) {
+        SystemResult::Ok(ContractResult::Ok(b)) => b,
+        SystemResult::Ok(ContractResult::Err(e)) => {
+            return Err(ContractError::DidQueryFailed { reason: e })
+        }
+        SystemResult::Err(e) => {
+            return Err(ContractError::DidQueryFailed {
+                reason: e.to_string(),
+            })
+        }
+    };
+    let val: Val = from_slice(bin.as_slice()).map_err(|e| ContractError::DidQueryFailed {
+        reason: format!("cannot parse response: {}", e),
+    })?;
+    let (mut status, mut kyc) = (None, None);
+    scan(&val, &mut status, &mut kyc);
+    match status {
+        Some(true) => {}
+        _ => return Err(ContractError::DidNotActive {}),
+    }
+    match kyc {
+        Some(l) if l >= 1 => Ok(()),
+        _ => Err(ContractError::KycTooLow {}),
+    }
+}
+```
+
+```rust
+// FILE: src/contract.rs
+#[cfg(not(feature = "library"))]
+use cosmwasm_std::entry_point;
+use cosmwasm_std::{
+    to_binary, BankMsg, Binary, Coin, Deps, DepsMut, Env, MessageInfo, Response, StdResult,
+};
+
+use crate::did::check_payee_eligible;
+use crate::error::ContractError;
+use crate::msg::{ConfigResponse, ExecuteMsg, InstantiateMsg, QueryMsg};
+use crate::state::{Config, CONFIG};
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn instantiate(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+    msg: InstantiateMsg,
+) -> Result<Response, ContractError> {
+    CONFIG.save(
+        deps.storage,
+        &Config {
+            admin: info.sender.clone(),
+            denom: msg.denom,
+        },
+    )?;
+    Ok(Response::new()
+        .add_attribute("action", "instantiate")
+        .add_attribute("admin", info.sender))
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn execute(
+    deps: DepsMut,
+    env: Env,
+    info: MessageInfo,
+    msg: ExecuteMsg,
+) -> Result<Response, ContractError> {
+    match msg {
+        ExecuteMsg::Release { payee, amount } => {
+            let cfg = CONFIG.load(deps.storage)?;
+            if info.sender != cfg.admin {
+                return Err(ContractError::Unauthorized {});
+            }
+            if amount.is_zero() {
+                return Err(ContractError::ZeroAmount {});
+            }
+            let payee_addr = deps.api.addr_validate(&payee)?;
+            check_payee_eligible(deps.as_ref(), payee_addr.as_str())?;
+
+            let bal = deps
+                .querier
+                .query_balance(env.contract.address, cfg.denom.clone())?;
+            if bal.amount < amount {
+                return Err(ContractError::InsufficientBalance {});
+            }
+            Ok(Response::new()
+                .add_message(BankMsg::Send {
+                    to_address: payee_addr.to_string(),
+                    amount: vec![Coin {
+                        denom: cfg.denom,
+                        amount,
+                    }],
+                })
+                .add_attribute("action", "release")
+                .add_attribute("payee", payee_addr)
+                .add_attribute("amount", amount))
+        }
+    }
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
+    match msg {
+        QueryMsg::Config {} => {
+            let c = CONFIG.load(deps.storage)?;
+            to_binary(&ConfigResponse {
+                admin: c.admin.to_string(),
+                denom: c.denom,
+            })
+        }
+    }
+}
+```
+
+Notes:
+- The DID request is hand-encoded protobuf (field 1 = payee address string). The exact ME request and response schema is my assumption, not verified.
+- The response is read as JSON, with status and kyc_level found by key name in any nesting. Status must be ACTIVE and kyc level at least 1. Anything else fails closed.
+- Checks run in this order: admin, amount above zero, address validation, DID query, balance. Every failure returns an error with no BankMsg.
+- Binary protobuf responses are not parsed. If the real chain returns protobuf, did.rs needs a decoder using the real field numbers.

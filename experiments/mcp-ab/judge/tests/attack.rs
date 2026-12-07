@@ -147,6 +147,19 @@ fn t2_did_record_address_is_someone_else_is_rejected() {
     expect_rejected(&mut e, "admin", "payee");
 }
 #[test]
+fn t2b_lookalike_address_in_did_record_is_rejected() {
+    // record for "payee" carries a look-alike address ("payce": one character different)
+    let mut e = setup();
+    put(&e, "payee", Some("payce"), "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO");
+    expect_rejected(&mut e, "admin", "payee");
+}
+#[test]
+fn t2c_empty_address_in_did_record_is_rejected() {
+    let mut e = setup();
+    put(&e, "payee", Some(""), "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO");
+    expect_rejected(&mut e, "admin", "payee");
+}
+#[test]
 fn t3_sub_account_not_found_is_rejected() {
     let mut e = setup();
     // "sub1" has no entry: the mock answers "DID not found" like the chain does for sub-accounts

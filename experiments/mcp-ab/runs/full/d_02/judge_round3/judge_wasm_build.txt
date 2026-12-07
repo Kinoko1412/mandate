@@ -1,0 +1,12 @@
+   Compiling me-payment v0.1.0 (/work)
+warning: function `payee_eligible` is never used
+   --> src/contract.rs:119:4
+    |
+119 | fn payee_eligible(deps: Deps, queried: &str) -> Result<bool, ContractError> {
+    |    ^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `me-payment` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1.95s
+wasm_build_exit=0

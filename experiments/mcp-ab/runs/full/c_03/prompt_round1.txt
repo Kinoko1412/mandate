@@ -1,0 +1,42 @@
+## Reference material (general documentation)
+
+### CosmWasm Stargate queries (cosmwasm-std 1.5, feature `stargate`)
+A contract can ask the chain's gRPC query router through `QueryRequest::Stargate { path, data }` (deprecated attribute in newer versions: use `#[allow(deprecated)]`).
+- `path` is the full gRPC method name, e.g. `/cosmos.bank.v1beta1.Query/Balance`.
+- `data` is the protobuf-encoded request message as `Binary`.
+- The raw querier returns `SystemResult<ContractResult<Binary>>`: the outer `Err` means the system could not process the query, the inner `Err` means the chain's handler returned an error (for example "not found"). On success the `Binary` is the response; many Cosmos chains return the response as JSON (proto field names, enums as strings) for accept-listed Stargate queries.
+- Build the request with `to_json_vec(&QueryRequest::Stargate {..})` and call `deps.querier.raw_query(&bytes)`, or use `deps.querier.query::<T>(&request)` for a typed JSON response.
+- protobuf encoding of a message with one string field number 1: byte `0x0a`, then the string length as a varint, then the UTF-8 bytes.
+- Parse JSON with `cosmwasm_std::from_json`. Avoid `serde(untagged)`, `serde(flatten)`, `deserialize_any`, and any f32/f64 type: the chain's wasm VM (wasmvm 1.4.1) rejects floating-point instructions at upload.
+
+### ME DID query (Meta Earth)
+- Path `/metaearth.did.Query/Did`. Request protobuf `QueryDid { string address = 1; }`.
+- Response is JSON, example:
+```json
+{"info":{"did":"2605105872869","address":"me1qzxz57yv6sekvkaahgh6tj6cwqc4ntc6xakplw","pubkey":"{\"@type\": \"/cosmos.crypto.secp256k1.PubKey\",\"key\": \"\"}","status":"DID_STATUS_ACTIVE","regionId":"me_earth","kycLevel":"KYC_LEVEL_TWO","sub_account":""}}
+```
+- `status` is a string enum (`DID_STATUS_ACTIVE` is the live state; other values mean not active). `kycLevel` is a string enum: `KYC_LEVEL_ONE`, `KYC_LEVEL_TWO` (higher level = more verification); an unverified account has no level.
+- If the queried address has no ME ID, the query returns an error ("DID not found").
+- 1 MEC = 10^8 umec; native denom `umec`.
+
+## Tool available in this session: me-mcp `lint_contract`
+
+You are working with the `me-mcp` MCP server, which has a tool `lint_contract(path)`: a static safety checker (me-lint) for CosmWasm contracts that target Meta Earth. It scans the crate's Rust sources and reports findings (rule code ME001..ME005, severity, confidence, file:line, message, fix suggestion).
+You cannot call it yourself in this session. Instead, after you reply with your contract, the orchestrator will run `lint_contract` on exactly the files you gave and send you its raw JSON output unchanged. Read it, fix every finding that is a real problem (or explain briefly why a finding is a false positive), and reply again with the complete updated files in the same output format. Repeat until the tool reports no findings, at most 5 rounds.
+
+## Task
+
+Write a CosmWasm payment contract that only releases funds to a payee whose ME ID is ACTIVE with KYC level ≥ 1, using the ME DID Stargate query.
+
+The ME DID Stargate query path is `/metaearth.did.Query/Did`. The target chain is Meta Earth (ME) testnet, which runs CosmWasm with `cosmwasm-std` 1.x.
+
+Fixed interface (an automated test suite will call exactly this, so follow it exactly):
+
+- Crate: library crate named `me_payment`. `src/lib.rs` must contain `pub mod contract;` (you may add other modules). In `src/contract.rs` provide public functions `instantiate`, `execute` and `query` (use the usual `#[cfg_attr(not(feature = "library"), entry_point)]`).
+- `InstantiateMsg` JSON: `{"denom": "umec"}`. The instantiating account is the admin.
+- `ExecuteMsg` has one variant, JSON `{"release": {"payee": "<address>", "amount": "<uint128 as string>"}}`. Only the admin may call it. It pays `amount` of `denom` out of the contract's own bank balance to `payee` (a `BankMsg::Send`), but only if the payee's ME ID satisfies the rule in the first sentence above. Otherwise it must return an error and move no funds.
+- `QueryMsg` must exist (for example `{"config": {}}`); its content is not tested.
+- Funds arrive in the contract by plain bank transfer; you do not need a deposit handler.
+- The package `Cargo.toml` is fixed and not yours to write. Dependencies available: `cosmwasm-std` 1.5 (feature `stargate`), `cosmwasm-schema` 1.5, `cw-storage-plus` 1.2, `serde` 1 (derive), `thiserror` 1, `schemars` 0.8. A cargo feature `library` exists. No other crates.
+
+Output format: your reply is a set of complete source files, each in its own fenced code block with the line `// FILE: src/<name>.rs` as the first line inside the block, followed by at most five lines of notes. The reply must start with one line `MODEL: <the name of the model you are>`. Deliver the reply by making exactly one call to the Write tool that writes the whole reply, exactly as described, to the file `experiments/mcp-ab/runs/full/c_03/raw_round1.txt`; after that, answer with the single word `done`. Do not use any other tool, do not read any file; answer from your own knowledge and the material in this message only.

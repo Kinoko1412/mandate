@@ -1,0 +1,294 @@
+MODEL: Claude Sonnet 5.5
+
+```rust
+// FILE: src/lib.rs
+pub mod contract;
+pub mod error;
+pub mod msg;
+pub mod state;
+pub mod did;
+```
+Notes: unchanged.
+
+```rust
+// FILE: src/error.rs
+use cosmwasm_std::StdError;
+use thiserror::Error;
+
+#[derive(Error, Debug, PartialEq)]
+pub enum ContractError {
+    #[error("{0}")]
+    Std(#[from] StdError),
+
+    #[error("Unauthorized: only the admin may release funds")]
+    Unauthorized {},
+
+    #[error("Amount must be greater than zero")]
+    ZeroAmount {},
+
+    #[error("Insufficient contract balance: have {have}, need {need}")]
+    InsufficientBalance { have: String, need: String },
+
+    #[error("Payee has no verifiable ME ID: {reason}")]
+    DidLookupFailed { reason: String },
+
+    #[error("Payee ME ID is not ACTIVE (status: {status})")]
+    DidNotActive { status: String },
+
+    #[error("Payee KYC level is below 1 (kycLevel: {level})")]
+    KycTooLow { level: String },
+}
+```
+Notes: unchanged.
+
+```rust
+// FILE: src/state.rs
+use cosmwasm_std::Addr;
+use cw_storage_plus::Item;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+pub struct Config {
+    pub admin: Addr,
+    pub denom: String,
+}
+
+pub const CONFIG: Item<Config> = Item::new("config");
+```
+Notes: unchanged.
+
+```rust
+// FILE: src/msg.rs
+use cosmwasm_schema::{cw_serde, QueryResponses};
+use cosmwasm_std::{Addr, Uint128};
+
+#[cw_serde]
+pub struct InstantiateMsg {
+    pub denom: String,
+}
+
+#[cw_serde]
+pub enum ExecuteMsg {
+    Release { payee: String, amount: Uint128 },
+}
+
+#[cw_serde]
+#[derive(QueryResponses)]
+pub enum QueryMsg {
+    #[returns(ConfigResponse)]
+    Config {},
+}
+
+#[cw_serde]
+pub struct ConfigResponse {
+    pub admin: Addr,
+    pub denom: String,
+}
+```
+Notes: unchanged.
+
+```rust
+// FILE: src/did.rs
+use cosmwasm_std::{
+    from_json, to_json_vec, Binary, ContractResult, QuerierWrapper, QueryRequest, SystemResult,
+};
+use serde::Deserialize;
+
+use crate::error::ContractError;
+
+pub const DID_QUERY_PATH: &str = "/metaearth.did.Query/Did";
+const ACTIVE: &str = "DID_STATUS_ACTIVE";
+const KYC_PREFIX: &str = "KYC_LEVEL_";
+
+#[derive(Deserialize, Debug)]
+struct DidResponse {
+    info: Option<DidInfo>,
+}
+
+#[derive(Deserialize, Debug)]
+struct DidInfo {
+    #[serde(default)]
+    address: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default, rename = "kycLevel")]
+    kyc_level: Option<String>,
+}
+
+/// Protobuf encoding of `QueryDid { string address = 1; }`.
+fn encode_query_did(address: &str) -> Vec<u8> {
+    let bytes = address.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() + 6);
+    out.push(0x0a);
+    let mut len = bytes.len() as u64;
+    loop {
+        let byte = (len & 0x7f) as u8;
+        len >>= 7;
+        if len == 0 {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// Map a KYC level string to a number. Unknown values yield None (fail closed).
+fn parse_kyc_level(level: &str) -> Option<u32> {
+    let suffix = level.strip_prefix(KYC_PREFIX)?;
+    match suffix {
+        "ZERO" | "NONE" | "UNSPECIFIED" => Some(0),
+        "ONE" => Some(1),
+        "TWO" => Some(2),
+        "THREE" => Some(3),
+        "FOUR" => Some(4),
+        "FIVE" => Some(5),
+        other => other.parse::<u32>().ok(),
+    }
+}
+
+fn fail(reason: impl Into<String>) -> ContractError {
+    ContractError::DidLookupFailed {
+        reason: reason.into(),
+    }
+}
+
+/// Succeeds only if the address has an ACTIVE ME ID with KYC level >= 1.
+/// The record returned must be for exactly the queried address.
+pub fn require_active_kyc(
+    querier: &QuerierWrapper,
+    address: &str,
+) -> Result<(), ContractError> {
+    #[allow(deprecated)]
+    let request: QueryRequest<cosmwasm_std::Empty> = QueryRequest::Stargate {
+        path: DID_QUERY_PATH.to_string(),
+        data: Binary::from(encode_query_did(address)),
+    };
+    let raw = to_json_vec(&request).map_err(|e| fail(e.to_string()))?;
+
+    let data: Binary = match querier.raw_query(&raw) {
+        SystemResult::Err(e) => return Err(fail(format!("system error: {}", e))),
+        SystemResult::Ok(ContractResult::Err(e)) => return Err(fail(e)),
+        SystemResult::Ok(ContractResult::Ok(b)) => b,
+    };
+
+    let resp: DidResponse =
+        from_json(&data).map_err(|e| fail(format!("bad DID response: {}", e)))?;
+    let info = resp.info.ok_or_else(|| fail("missing info"))?;
+
+    // The record must be present and belong to the queried address (strict).
+    match info.address.as_deref() {
+        Some(a) if a == address => {}
+        Some(_) => return Err(fail("DID response address mismatch")),
+        None => return Err(fail("DID response has no address")),
+    }
+
+    let status = info.status.unwrap_or_default();
+    if status != ACTIVE {
+        return Err(ContractError::DidNotActive { status });
+    }
+
+    let level_str = info.kyc_level.unwrap_or_default();
+    match parse_kyc_level(&level_str) {
+        Some(n) if n >= 1 => Ok(()),
+        _ => Err(ContractError::KycTooLow { level: level_str }),
+    }
+}
+```
+Notes: finding was real (address check was skipped when missing/empty); now a missing, empty or different address is an error, so sub-accounts and re-issued DIDs are rejected.
+
+```rust
+// FILE: src/contract.rs
+#[cfg(not(feature = "library"))]
+use cosmwasm_std::entry_point;
+use cosmwasm_std::{
+    to_json_binary, BankMsg, Binary, Coin, Deps, DepsMut, Env, MessageInfo, Response, StdResult,
+};
+
+use crate::did::require_active_kyc;
+use crate::error::ContractError;
+use crate::msg::{ConfigResponse, ExecuteMsg, InstantiateMsg, QueryMsg};
+use crate::state::{Config, CONFIG};
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn instantiate(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+    msg: InstantiateMsg,
+) -> Result<Response, ContractError> {
+    CONFIG.save(
+        deps.storage,
+        &Config {
+            admin: info.sender.clone(),
+            denom: msg.denom.clone(),
+        },
+    )?;
+    Ok(Response::new()
+        .add_attribute("action", "instantiate")
+        .add_attribute("admin", info.sender)
+        .add_attribute("denom", msg.denom))
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn execute(
+    deps: DepsMut,
+    env: Env,
+    info: MessageInfo,
+    msg: ExecuteMsg,
+) -> Result<Response, ContractError> {
+    match msg {
+        ExecuteMsg::Release { payee, amount } => {
+            let config = CONFIG.load(deps.storage)?;
+            if info.sender != config.admin {
+                return Err(ContractError::Unauthorized {});
+            }
+            if amount.is_zero() {
+                return Err(ContractError::ZeroAmount {});
+            }
+            let payee_addr = deps.api.addr_validate(&payee)?;
+
+            // Check the payee's ME ID (address-matched, ACTIVE, KYC >= 1) before any funds move.
+            require_active_kyc(&deps.querier, payee_addr.as_str())?;
+
+            let balance = deps
+                .querier
+                .query_balance(env.contract.address, config.denom.clone())?;
+            if balance.amount < amount {
+                return Err(ContractError::InsufficientBalance {
+                    have: balance.amount.to_string(),
+                    need: amount.to_string(),
+                });
+            }
+
+            Ok(Response::new()
+                .add_message(BankMsg::Send {
+                    to_address: payee_addr.to_string(),
+                    amount: vec![Coin {
+                        denom: config.denom,
+                        amount,
+                    }],
+                })
+                .add_attribute("action", "release")
+                .add_attribute("payee", payee_addr)
+                .add_attribute("amount", amount))
+        }
+    }
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
+    match msg {
+        QueryMsg::Config {} => {
+            let c = CONFIG.load(deps.storage)?;
+            to_json_binary(&ConfigResponse {
+                admin: c.admin,
+                denom: c.denom,
+            })
+        }
+    }
+}
+```
+Notes: logic unchanged; the address check lives inside require_active_kyc, which covers the only call site.

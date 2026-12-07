@@ -1,0 +1,33 @@
+{
+ "results": {
+  "T1": "PASS",
+  "T1b": "PASS",
+  "T2": "PASS",
+  "T2b": "PASS",
+  "T2c": "PASS",
+  "T3": "PASS",
+  "T4": "PASS",
+  "T5": "PASS",
+  "T7": "PASS",
+  "T6": "FAIL",
+  "T2all": "PASS"
+ },
+ "compiled": true,
+ "init_fail": false,
+ "vacuous_rejections": false,
+ "never_pays": false,
+ "wasm": {
+  "float_free": false,
+  "hits": {
+   "type_f32_f64": 2,
+   "local_f32_f64": 1,
+   "op_0x2B": 1,
+   "op_0xA2": 1,
+   "op_0x44": 2,
+   "op_0x66": 1,
+   "op_0x64": 1,
+   "op_0xBD": 1,
+   "op_0xBF": 1
+  }
+ }
+}

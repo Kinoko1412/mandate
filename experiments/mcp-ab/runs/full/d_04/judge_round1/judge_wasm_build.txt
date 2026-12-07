@@ -1,0 +1,19 @@
+   Compiling me-payment v0.1.0 (/work)
+warning: field `0` is never read
+   --> src/contract.rs:104:9
+    |
+104 |     Num(u64),
+    |     --- ^^^
+    |     |
+    |     field in this variant
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+    |
+104 -     Num(u64),
+104 +     Num(()),
+    |
+
+warning: `me-payment` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 2.12s
+wasm_build_exit=0

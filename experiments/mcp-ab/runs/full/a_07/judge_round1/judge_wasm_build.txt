@@ -1,0 +1,58 @@
+   Compiling me-payment v0.1.0 (/work)
+warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binary instead
+ --> src/contract.rs:4:5
+  |
+4 |     to_binary, BankMsg, Binary, Coin, Deps, DepsMut, Env, MessageInfo, Response, StdResult,
+  |     ^^^^^^^^^
+  |
+  = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binary instead
+  --> src/contract.rs:76:13
+   |
+76 |             to_binary(&ConfigResponse {
+   |             ^^^^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::from_slice`: use from_json instead
+ --> src/did.rs:7:5
+  |
+7 |     from_slice, to_vec, ContractResult, Deps, Empty, QueryRequest, SystemResult,
+  |     ^^^^^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::to_vec`: use to_json_vec instead
+ --> src/did.rs:7:17
+  |
+7 |     from_slice, to_vec, ContractResult, Deps, Empty, QueryRequest, SystemResult,
+  |                 ^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::to_vec`: use to_json_vec instead
+   --> src/did.rs:109:15
+    |
+109 |     let raw = to_vec(&req).map_err(|e| ContractError::DidQueryFailed {
+    |               ^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::from_slice`: use from_json instead
+   --> src/did.rs:123:20
+    |
+123 |     let val: Val = from_slice(bin.as_slice()).map_err(|e| ContractError::DidQueryFailed {
+    |                    ^^^^^^^^^^
+
+warning: field `0` is never read
+  --> src/did.rs:19:10
+   |
+19 |     Bool(bool),
+   |     ---- ^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `Val` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+19 -     Bool(bool),
+19 +     Bool(()),
+   |
+
+warning: `me-payment` (lib) generated 7 warnings
+    Finished `release` profile [optimized] target(s) in 2.12s
+wasm_build_exit=0

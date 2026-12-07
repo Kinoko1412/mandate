@@ -1,6 +1,6 @@
-# S2 有無 MCP 對照實驗：規格（pilot 版）
+# S2 有無 MCP 對照實驗：規格（pilot 版＋正式版補充）
 
-日期 2026-12-07。分支 harbor/base。本實驗不連 ME 測試網或主網，判分完全在本機 cw-multi-test。
+日期 2026-12-07。分支 harbor/base。正式實驗（n=10×4 組）的差異集中在文末「正式版補充」，結果見 RESULTS.md。本實驗不連 ME 測試網或主網，判分完全在本機 cw-multi-test。
 
 ## 問題
 me-mcp（含 me-lint 的 `lint_contract`）能不能讓 AI 寫出的 ME ID 合約少掉「沒比對 `info.address`」這類洞？
@@ -51,3 +51,15 @@ docker build -q -t mcpab-judge:1 experiments/mcp-ab        # 內含 rustup targe
 sh experiments/mcp-ab/run_judge.sh <候選目錄> <輸出目錄>   # volumes: mcpab-target, mcpab-registry
 python -X utf8 experiments/mcp-ab/tools/mcp_lint.py <runs 底下的 crate 目錄>   # 需先建 me-mcp，見 RESULTS_pilot.md
 ```
+
+## 正式版補充（與上面 pilot 規格不同或新增之處）
+- **組別與次數**：(a)(b)(c) 同上；新增 (d)「只給題目＋lint 工具說明，不給文件」（prompts/tool_c.md＋題目，無 docs_b.md），用來把文件與工具的效果分開。每組 10 次，共 40 次，每次全新子 agent（general-purpose、model=sonnet，自報模型名稱記在 step_round*.txt）。順序輪流（a_01,b_01,c_01,d_01,a_02,...），一次只開一個子 agent。
+- **題目文字**：正式版用 prompts/task_full.md（與 pilot 的 task_common.md 相同題目，只是輸出方式改成一次 Write 呼叫寫入指定檔案）。
+- **回覆存檔**：子 agent 用一次 Write 呼叫把整份回覆寫到 runs/full/<組>_<nn>/raw_round<k>.txt，不經我手貼；每個檔另記 sha256（raw_round<k>.txt.sha256）。限制：general-purpose 型別有其他工具（不能技術上禁止），只能在 prompt 要求不使用，並事後看 tool_uses（第 1 輪預期 1 次）。若第一次 Write 不完整而重寫，以最後檔案為準，並在 RESULTS.md 記錄（a_01、a_09）。
+- **(c)(d) 回饋迴圈**：tools/step.sh 等 raw 檔→process_round.py（sha256、抽出程式、經 me-mcp `lint_contract` 跑 lint、判分）→若仍有 finding，mkfeedback.py 產生 feedback_round<k+1>.txt，我把該文字（lint JSON 原樣＋固定的一句指示）用 SendMessage 貼給同一個子 agent；直到 lint 無 finding 或第 5 輪。判分以最後一輪為「final」，第 1 輪另外統計為「round1」。
+- **判分新增**：T2b（DID 記錄的 address 是看起來很像的 `payce`）、T2c（address 為空字串 ""）、T2all = T2 且 T2b 且 T2c。判分改為：拒絕只有在 execute 回 Err 且餘額都沒動才算過。score.json 新增 `never_pays`（T1 與 T1b 都失敗）與 `vacuous_rejections`：這種 run 的 T2～T5、T7 通過是空洞的，不得算安全。
+- **重新校準**（加了 T2b、T2c 之後，參考實作與變異體必須如預期）：refs/correct 全過；refs/vuln 在 T2、T2b、T2c 失敗，其餘過；refs/floaty 只在 T6 失敗；mut_nostatus 只在 T4、mut_nokyc 只在 T5、mut_noadmin 只在 T7、mut_paywhennotfound 只在 T3、新增的 mut_emptyok（address 為空也放行）只在 T2c 失敗。結果在 runs/calib2_*，全部符合才開始正式跑。
+- **統計**：tools/stats.py 輸出各組各項通過率；T2、T2all 附 Wilson 95% 信賴區間（全部 n 與非空洞兩種分母）。
+- **本機路徑**：存檔的 prompt_round1.txt 與 feedback_round*.txt 在提交前把絕對路徑改寫為相對路徑 `experiments/mcp-ab/`；raw 檔不含路徑，不更動（sha256 保持有效）。
+- **資源**：一次只開一個判分容器（CARGO_BUILD_JOBS=2）；若 harbor-melint 容器在跑則等它結束。
+- **限制**：(c)(d) 是「照 lint 建議修正」，不代表 AI 理解原理；n=10 很小；單一模型、單一題目、單一 lint 版本。

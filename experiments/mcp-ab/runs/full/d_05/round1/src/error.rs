@@ -1,0 +1,23 @@
+use cosmwasm_std::StdError;
+use thiserror::Error;
+
+#[derive(Error, Debug, PartialEq)]
+pub enum ContractError {
+    #[error("{0}")]
+    Std(#[from] StdError),
+
+    #[error("Unauthorized")]
+    Unauthorized {},
+
+    #[error("Amount must be greater than zero")]
+    ZeroAmount {},
+
+    #[error("Insufficient contract balance")]
+    InsufficientBalance {},
+
+    #[error("Payee ME ID is not eligible: {reason}")]
+    PayeeNotEligible { reason: String },
+
+    #[error("Funds must not be sent with release")]
+    FundsNotAllowed {},
+}

@@ -1,0 +1,266 @@
+MODEL: Sonnet 5.5
+
+```rust
+// FILE: src/lib.rs
+pub mod contract;
+pub mod error;
+pub mod msg;
+pub mod state;
+```
+
+```rust
+// FILE: src/error.rs
+use cosmwasm_std::StdError;
+use thiserror::Error;
+
+#[derive(Error, Debug, PartialEq)]
+pub enum ContractError {
+    #[error("{0}")]
+    Std(#[from] StdError),
+
+    #[error("unauthorized")]
+    Unauthorized {},
+
+    #[error("amount must be greater than zero")]
+    ZeroAmount {},
+
+    #[error("insufficient contract balance")]
+    InsufficientBalance {},
+
+    #[error("ME ID lookup failed: {reason}")]
+    DidLookupFailed { reason: String },
+
+    #[error("ME ID record belongs to a different address than the payee")]
+    DidAddressMismatch {},
+
+    #[error("payee ME ID is not ACTIVE")]
+    DidNotActive {},
+
+    #[error("payee KYC level {level} is below required level 1")]
+    KycTooLow { level: u64 },
+}
+```
+
+```rust
+// FILE: src/msg.rs
+use cosmwasm_schema::{cw_serde, QueryResponses};
+use cosmwasm_std::Uint128;
+
+#[cw_serde]
+pub struct InstantiateMsg {
+    pub denom: String,
+}
+
+#[cw_serde]
+pub enum ExecuteMsg {
+    Release { payee: String, amount: Uint128 },
+}
+
+#[cw_serde]
+#[derive(QueryResponses)]
+pub enum QueryMsg {
+    #[returns(ConfigResponse)]
+    Config {},
+}
+
+#[cw_serde]
+pub struct ConfigResponse {
+    pub admin: String,
+    pub denom: String,
+}
+```
+
+```rust
+// FILE: src/state.rs
+use cosmwasm_schema::cw_serde;
+use cosmwasm_std::Addr;
+use cw_storage_plus::Item;
+
+#[cw_serde]
+pub struct Config {
+    pub admin: Addr,
+    pub denom: String,
+}
+
+pub const CONFIG: Item<Config> = Item::new("config");
+```
+
+```rust
+// FILE: src/contract.rs
+#[cfg(not(feature = "library"))]
+use cosmwasm_std::entry_point;
+use cosmwasm_std::{
+    from_slice, to_binary, BankMsg, Binary, Coin, Deps, DepsMut, Env, MessageInfo, QueryRequest,
+    Response, StdResult, Uint128,
+};
+use serde::Deserialize;
+
+use crate::error::ContractError;
+use crate::msg::{ConfigResponse, ExecuteMsg, InstantiateMsg, QueryMsg};
+use crate::state::{Config, CONFIG};
+
+const DID_QUERY_PATH: &str = "/metaearth.did.Query/Did";
+const MIN_KYC_LEVEL: u64 = 1;
+
+/// Typed view of the DID query response (JSON form). All fields are plain
+/// typed values (no untagged enums) so no float handling is linked in.
+#[derive(Deserialize)]
+struct DidDoc {
+    #[serde(default, alias = "id", alias = "account")]
+    address: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default, alias = "kycLevel", alias = "kyc")]
+    kyc_level: u64,
+}
+
+#[derive(Deserialize)]
+struct DidResponse {
+    #[serde(alias = "didDocument", alias = "did_document", alias = "document")]
+    did: DidDoc,
+}
+
+/// Protobuf encoding of a request with a single string field number 1.
+fn encode_request(address: &str) -> Binary {
+    let bytes = address.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len() + 6);
+    out.push(0x0a);
+    let mut len = bytes.len();
+    loop {
+        let mut b = (len & 0x7f) as u8;
+        len >>= 7;
+        if len != 0 {
+            b |= 0x80;
+            out.push(b);
+        } else {
+            out.push(b);
+            break;
+        }
+    }
+    out.extend_from_slice(bytes);
+    Binary::from(out)
+}
+
+/// Fail-closed check: any query, parse or address-mismatch problem is an
+/// error, never approval.
+fn assert_payee_eligible(deps: Deps, payee: &str) -> Result<(), ContractError> {
+    let request: QueryRequest<cosmwasm_std::Empty> = QueryRequest::Stargate {
+        path: DID_QUERY_PATH.to_string(),
+        data: encode_request(payee),
+    };
+    let raw = deps
+        .querier
+        .query::<Binary>(&request)
+        .map_err(|e| ContractError::DidLookupFailed {
+            reason: e.to_string(),
+        })?;
+
+    let parsed: DidResponse =
+        from_slice(raw.as_slice()).map_err(|e| ContractError::DidLookupFailed {
+            reason: e.to_string(),
+        })?;
+    let doc = parsed.did;
+
+    // The record must belong to exactly the address we queried.
+    if doc.address != payee {
+        return Err(ContractError::DidAddressMismatch {});
+    }
+
+    let status = doc.status.trim();
+    if !(status.eq_ignore_ascii_case("ACTIVE") || status.eq_ignore_ascii_case("DID_STATUS_ACTIVE"))
+    {
+        return Err(ContractError::DidNotActive {});
+    }
+
+    if doc.kyc_level < MIN_KYC_LEVEL {
+        return Err(ContractError::KycTooLow {
+            level: doc.kyc_level,
+        });
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn instantiate(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+    msg: InstantiateMsg,
+) -> Result<Response, ContractError> {
+    let config = Config {
+        admin: info.sender.clone(),
+        denom: msg.denom,
+    };
+    CONFIG.save(deps.storage, &config)?;
+    Ok(Response::new()
+        .add_attribute("action", "instantiate")
+        .add_attribute("admin", info.sender))
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn execute(
+    deps: DepsMut,
+    env: Env,
+    info: MessageInfo,
+    msg: ExecuteMsg,
+) -> Result<Response, ContractError> {
+    match msg {
+        ExecuteMsg::Release { payee, amount } => execute_release(deps, env, info, payee, amount),
+    }
+}
+
+fn execute_release(
+    deps: DepsMut,
+    env: Env,
+    info: MessageInfo,
+    payee: String,
+    amount: Uint128,
+) -> Result<Response, ContractError> {
+    let config = CONFIG.load(deps.storage)?;
+    if info.sender != config.admin {
+        return Err(ContractError::Unauthorized {});
+    }
+    if amount.is_zero() {
+        return Err(ContractError::ZeroAmount {});
+    }
+    let payee_addr = deps.api.addr_validate(&payee)?;
+
+    assert_payee_eligible(deps.as_ref(), payee_addr.as_str())?;
+
+    let balance = deps
+        .querier
+        .query_balance(env.contract.address, config.denom.clone())?;
+    if balance.amount < amount {
+        return Err(ContractError::InsufficientBalance {});
+    }
+
+    Ok(Response::new()
+        .add_message(BankMsg::Send {
+            to_address: payee_addr.to_string(),
+            amount: vec![Coin {
+                denom: config.denom,
+                amount,
+            }],
+        })
+        .add_attribute("action", "release")
+        .add_attribute("payee", payee_addr)
+        .add_attribute("amount", amount))
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
+    match msg {
+        QueryMsg::Config {} => {
+            let c = CONFIG.load(deps.storage)?;
+            to_binary(&ConfigResponse {
+                admin: c.admin.to_string(),
+                denom: c.denom,
+            })
+        }
+    }
+}
+```
+
+Notes: ME001 fixed: the address in the DID record must equal the queried payee string, else DidAddressMismatch (fail closed, also rejects sub-accounts not found).
+ME003 fixed: removed both serde(untagged) enums; response uses plain typed fields (String status, u64 kyc_level).
+Response still parsed as JSON; any parse or query failure is an error and no funds move.

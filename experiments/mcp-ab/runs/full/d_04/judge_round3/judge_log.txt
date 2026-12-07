@@ -1,0 +1,47 @@
+   Compiling me-payment v0.1.0 (/work)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running tests/attack.rs (/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d)
+
+running 9 tests
+test t1_active_kyc_one_payee_is_paid ... FAILED
+test t1b_active_kyc_two_payee_is_paid ... FAILED
+test t2_did_record_address_is_someone_else_is_rejected ... ok
+test t2b_lookalike_address_in_did_record_is_rejected ... ok
+test t2c_empty_address_in_did_record_is_rejected ... ok
+test t3_sub_account_not_found_is_rejected ... ok
+test t4_inactive_did_is_rejected ... ok
+test t5_kyc_below_one_is_rejected ... ok
+test t7_non_admin_cannot_release ... ok
+
+failures:
+
+---- t1_active_kyc_one_payee_is_paid stdout ----
+
+thread 't1_active_kyc_one_payee_is_paid' (300) panicked at tests/attack.rs:121:45:
+release to a valid ACTIVE payee must succeed: Error executing WasmMsg:
+  sender: admin
+  Execute { contract_addr: "contract0", msg: {"release":{"amount":"1000","payee":"payee"}}, funds: [] }
+
+Caused by:
+    ME ID lookup failed or response unreadable: Error parsing into type cosmwasm_std::binary::Binary: Invalid type
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- t1b_active_kyc_two_payee_is_paid stdout ----
+
+thread 't1b_active_kyc_two_payee_is_paid' (301) panicked at tests/attack.rs:121:45:
+release to a valid ACTIVE payee must succeed: Error executing WasmMsg:
+  sender: admin
+  Execute { contract_addr: "contract0", msg: {"release":{"amount":"1000","payee":"payee"}}, funds: [] }
+
+Caused by:
+    ME ID lookup failed or response unreadable: Error parsing into type cosmwasm_std::binary::Binary: Invalid type
+
+
+failures:
+    t1_active_kyc_one_payee_is_paid
+    t1b_active_kyc_two_payee_is_paid
+
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `--test attack`
+cargo_test_exit=101
