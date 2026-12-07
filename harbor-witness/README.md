@@ -16,10 +16,14 @@ Layout: `contract/` (CosmWasm, `witness-quorum`), `web/` (Vite + Preact demo, lo
    ./docker.sh "cargo test && cargo test --features test-only-witness"
    ```
 3. Optional, see the demo: `cd web && npm install && npm run dev` (fictional scenario, simulated data, nothing is sent).
-4. On-chain record (ME testnet, code id 74; full list in `deploy/out/results.json`, recorded before the N15 license-timing change):
-   - contract `me1qt3gc92yfvdcrz8t3hur3yv8elqfxen6pfa0qquj54r68af354asjt5fjy`
-   - create_event tx `793A0C2DC26C72A625E534E19A92009AAA247B3C59673A79636DEAD4829BF95B`
-   - buy_license tx `A5C85148683B91D875218F4D71B7BC7AE6E623EE626CF243D8545D0046F21196`
+4. On-chain record (ME testnet `mechain_400-1`). Primary: production build, code id 81 (wasm sha256 `01d8d902f43b063fb5efd96bc570b87758e1bd3b81d0c8d4294708ad03fc0194`, reproducible from the same commit; `test-only-witness` off; full list in `deploy/out/results-prod.json`):
+   - contract `me1mwzgmnulkgk4r5txrvr2ve3zvjdhxj09epvpwr5yeeqp4xqdsmfst44xas`
+   - submit_witness tx (the one real ME ID) `CF0CD4BBD6AD4F590C08AE5F02178DB37AE6C5B1FDAE7E1DF2744E7B4AF95F3D`
+   - buy_license tx `8FF7511D8DCAB715D94889356CB30DAA4CF1E442581BD92B27000940AF298347` (code 5, `ScoreTooLow`: with one real witness the score is 25/60, so the license is correctly refused)
+   - Earlier build (code id 74, demo build with TEST ONLY borrowed witnesses, 73/60; full list in `deploy/out/results.json`, recorded before the N15 license-timing change):
+     - contract `me1qt3gc92yfvdcrz8t3hur3yv8elqfxen6pfa0qquj54r68af354asjt5fjy`
+     - create_event tx `793A0C2DC26C72A625E534E19A92009AAA247B3C59673A79636DEAD4829BF95B`
+     - buy_license tx `A5C85148683B91D875218F4D71B7BC7AE6E623EE626CF243D8545D0046F21196`
 
 me-lint lives on branch `harbor/base`; the CI workflow of this branch checks it out and scans `contract/` with it.
 
