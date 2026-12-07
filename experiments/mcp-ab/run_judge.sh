@@ -18,7 +18,7 @@ cd /work
 cargo test --test attack -- --test-threads=1 > /out/judge_log.txt 2>&1; echo "cargo_test_exit=$?" >> /out/judge_log.txt
 rm -f /target/judge/wasm32-unknown-unknown/release/me_payment.wasm /out/me_payment.wasm
 RUSTFLAGS="-C link-arg=--import-undefined" cargo build --release --target wasm32-unknown-unknown --lib > /out/judge_wasm_build.txt 2>&1; wexit=$?; echo "wasm_build_exit=$wexit" >> /out/judge_wasm_build.txt
-# copy only a wasm built by THIS run (2026-12-07 fix: a failed build used to pick up the previous candidate's wasm from the shared volume)
+# copy only a wasm built by THIS run (2026-12-07 fix: a failed build used to pick up the wasm of the previous candidate from the shared volume) - no single quotes inside this sh -c block
 [ "$wexit" = 0 ] && cp /target/judge/wasm32-unknown-unknown/release/me_payment.wasm /out/me_payment.wasm 2>/dev/null
 ' 
 rm -f "$OUT/judge_wasm.json"

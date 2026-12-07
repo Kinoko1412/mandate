@@ -39,3 +39,8 @@
 
 ## 腳本
 tools/supp/batch_n30.sh（ng→run_single.sh，nl→run_loop.sh）、mkprompt_supp.py、process_supp.py、mkfeedback_supp.py、mcp_lint2.py、stats_supp.py。
+
+## 修訂紀錄（開跑後，尚未看任何 n=30 結果）
+- 2026-12-07 21:0x：commit 687ae01 的 run_judge.sh 在 `sh -c '...'` 裡的註解多了一個單引號，造成語法錯誤，判分根本沒有執行（記為 JUDGE_ERR，不是分數）。已移除該單引號；重新校準（refs/correct 全過、refs/floaty 只在 T6 失敗、refs/vuln 只在 T2/T2b/T2c 失敗），hb_09 的 T6 由舊 wasm 的 PASS 改為 FAIL，符合預期。修正後的版本另行 commit。
+- 影響範圍：生成和 lint 迴圈都不依賴判分（lint 迴圈只看 lint 輸出），所以模型的產出不受影響。在修正前已經判分失敗的 ng/nl 輪次，會在 60 次全部跑完後，用修正後的判分一次重判全部 ng/nl 輪次。這段期間沒有看過任何 n=30 的分數（只看到 JUDGE_ERR 的錯誤行）。
+- 第一次重判前兩批（rejudge_log.txt）也是用壞掉的版本，所以全部記成 SAME，那次無效，會用修正後的版本重做。
