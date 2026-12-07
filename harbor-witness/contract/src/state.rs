@@ -7,6 +7,13 @@ use cw_storage_plus::{Item, Map};
 #[cfg(feature = "test-only-witness")]
 pub const MAX_TEST_ONLY: usize = 3;
 pub const MAX_COMMITS_PER_EVENT: u32 = 20;
+/// default grace after window_end before an unsold event's forfeited deposits go to its creator
+pub const DEFAULT_REFUND_GRACE_SECONDS: u64 = 86_400;
+pub const MAX_REFUND_GRACE_SECONDS: u64 = 30 * 86_400;
+
+pub fn default_refund_grace() -> u64 {
+    DEFAULT_REFUND_GRACE_SECONDS
+}
 #[cfg(feature = "test-only-witness")]
 pub const TEST_ONLY_NOTICE: &str = "TEST ONLY: some witnesses use borrowed public DIDs; their score is reported separately and is not a demo of independent humans";
 
@@ -16,6 +23,8 @@ pub struct Config {
     pub denom: String,
     pub min_kyc_level: u8,
     pub deposit: Uint128,
+    #[serde(default = "default_refund_grace")]
+    pub refund_grace_seconds: u64,
     #[cfg(feature = "test-only-witness")]
     pub test_only: Vec<TestOnlySubject>,
 }

@@ -60,4 +60,10 @@ pub enum ContractError {
 
     #[error("deposit can be claimed only after the event window ends")]
     WindowNotEnded {},
+
+    #[error("a license can be bought only after the event window ends (block time > {window_end})")]
+    LicenseWindowOpen { window_end: u64 },
+
+    #[error("forfeited deposits go to the creator only after the grace period (block time > {claimable_after})")]
+    GraceNotOver { claimable_after: u64 },
 }

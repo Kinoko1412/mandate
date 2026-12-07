@@ -15,7 +15,8 @@ use crate::msg::{
 use crate::msg::TestOnlySubject;
 use crate::scoring::{individual_points, infer_seniority, score};
 use crate::state::{
-    Commit, CommitStatus, Config, Event, License, COMMITS, CONFIG, EVENTS, LICENSES, MAX_COMMITS_PER_EVENT, NEXT_EVENT_ID, PHOTOS,
+    Commit, CommitStatus, Config, Event, License, COMMITS, CONFIG, DEFAULT_REFUND_GRACE_SECONDS, EVENTS, LICENSES, MAX_COMMITS_PER_EVENT,
+    MAX_REFUND_GRACE_SECONDS, NEXT_EVENT_ID, PHOTOS,
 };
 #[cfg(feature = "test-only-witness")]
 use crate::state::{MAX_TEST_ONLY, TEST_ONLY_NOTICE};
@@ -37,6 +38,10 @@ pub fn instantiate(deps: DepsMut, _env: Env, info: MessageInfo, msg: Instantiate
     if !info.funds.is_empty() {
         // nothing records instantiate funds, so no code path could ever pay them out
         return invalid("instantiate takes no funds");
+    }
+    let refund_grace_seconds = msg.refund_grace_seconds.unwrap_or(DEFAULT_REFUND_GRACE_SECONDS);
+    if refund_grace_seconds > MAX_REFUND_GRACE_SECONDS {
+        return invalid("refund_grace_seconds must be at most 30 days");
     }
     #[cfg(feature = "test-only-witness")]
     let slots = {
@@ -64,6 +69,7 @@ pub fn instantiate(deps: DepsMut, _env: Env, info: MessageInfo, msg: Instantiate
             denom: msg.denom,
             min_kyc_level: msg.min_kyc_level,
             deposit: msg.deposit,
+            refund_grace_seconds,
             #[cfg(feature = "test-only-witness")]
             test_only: slots.clone(),
         },
@@ -91,6 +97,7 @@ pub fn execute(deps: DepsMut, env: Env, info: MessageInfo, msg: ExecuteMsg) -> R
         }
         ExecuteMsg::BuyLicense { event_id } => buy_license(deps, env, info, event_id),
         ExecuteMsg::ClaimDeposit { event_id } => claim_deposit(deps, env, info, event_id),
+        ExecuteMsg::ClaimForfeit { event_id } => claim_forfeit(deps, env, info, event_id),
     }
 }
 
@@ -302,9 +309,13 @@ fn event_commits(deps: Deps, event_id: u64) -> StdResult<Vec<Commit>> {
     COMMITS.prefix(event_id).range(deps.storage, None, None, Order::Ascending).map(|r| r.map(|(_, c)| c)).collect()
 }
 
-fn buy_license(deps: DepsMut, _env: Env, info: MessageInfo, event_id: u64) -> Result<Response, ContractError> {
+fn buy_license(deps: DepsMut, env: Env, info: MessageInfo, event_id: u64) -> Result<Response, ContractError> {
     let cfg = CONFIG.load(deps.storage)?;
     let mut ev = EVENTS.may_load(deps.storage, event_id)?.ok_or(ContractError::EventNotFound { id: event_id })?;
+    // the score is final only when no more valid commits can arrive (commits are valid up to and including window_end)
+    if env.block.time.seconds() <= ev.window_end {
+        return Err(ContractError::LicenseWindowOpen { window_end: ev.window_end });
+    }
     if LICENSES.has(deps.storage, (event_id, &info.sender)) {
         return Err(ContractError::AlreadyLicensed { event_id });
     }
@@ -395,6 +406,34 @@ fn claim_deposit(deps: DepsMut, env: Env, info: MessageInfo, event_id: u64) -> R
         .add_message(BankMsg::Send { to_address: info.sender.to_string(), amount: vec![Coin { denom: cfg.denom, amount: total }] }))
 }
 
+/// Forfeited deposits that no license sale paid out go to the event creator after window_end + grace.
+/// (A sale before that pays them to the valid witnesses, as before; valid witnesses' own deposits are unaffected.)
+fn claim_forfeit(deps: DepsMut, env: Env, info: MessageInfo, event_id: u64) -> Result<Response, ContractError> {
+    if !info.funds.is_empty() {
+        return invalid("claim_forfeit takes no funds");
+    }
+    let cfg = CONFIG.load(deps.storage)?;
+    let mut ev = EVENTS.may_load(deps.storage, event_id)?.ok_or(ContractError::EventNotFound { id: event_id })?;
+    if info.sender != ev.creator {
+        return Err(ContractError::Unauthorized {});
+    }
+    let claimable_after = ev.window_end.saturating_add(cfg.refund_grace_seconds);
+    if env.block.time.seconds() <= claimable_after {
+        return Err(ContractError::GraceNotOver { claimable_after });
+    }
+    let amount = ev.pool_forfeit;
+    if amount.is_zero() {
+        return Err(ContractError::NothingToClaim {});
+    }
+    ev.pool_forfeit = Uint128::zero();
+    EVENTS.save(deps.storage, event_id, &ev)?;
+    Ok(Response::new()
+        .add_attribute("action", "claim_forfeit")
+        .add_attribute("event_id", event_id.to_string())
+        .add_attribute("amount", amount)
+        .add_message(BankMsg::Send { to_address: ev.creator.to_string(), amount: vec![Coin { denom: cfg.denom, amount }] }))
+}
+
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     match msg {
@@ -407,6 +446,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
                 denom: c.denom,
                 min_kyc_level: c.min_kyc_level,
                 deposit: c.deposit,
+                refund_grace_seconds: c.refund_grace_seconds,
                 #[cfg(feature = "test-only-witness")]
                 test_only_subjects: c.test_only,
                 #[cfg(feature = "test-only-witness")]

@@ -20,6 +20,10 @@ pub struct InstantiateMsg {
     pub min_kyc_level: u8,
     /// exact deposit each witness must attach to a commit; 0 = no deposit / no forfeiture
     pub deposit: Uint128,
+    /// seconds after `window_end` before an unsold event's forfeited deposits can go to its creator
+    /// (`claim_forfeit`); default 86400 (24h), at most 30 days
+    #[serde(default)]
+    pub refund_grace_seconds: Option<u64>,
     /// TEST ONLY (feature `test-only-witness`, testnet demo build only), at most 3.
     /// Without the feature this field does not exist and any message carrying it is rejected (unknown field).
     #[cfg(feature = "test-only-witness")]
@@ -52,10 +56,14 @@ pub enum ExecuteMsg {
         /// camera pitch, -90..=90
         pitch_deg: i16,
     },
-    /// buyer pays exactly `license_price`; the payment (plus forfeited deposits) is split by witness points
+    /// buyer pays exactly `license_price`; the payment (plus forfeited deposits) is split by witness points.
+    /// Only after the event window has ended (block time > window_end).
     BuyLicense { event_id: u64 },
     /// witness gets the deposit of a valid commit back after the window ended
     ClaimDeposit { event_id: u64 },
+    /// event creator takes the forfeited deposits that no license sale has paid out, once
+    /// block time > window_end + refund_grace_seconds
+    ClaimForfeit { event_id: u64 },
 }
 
 #[cw_serde]
@@ -81,6 +89,7 @@ pub struct ConfigResponse {
     pub denom: String,
     pub min_kyc_level: u8,
     pub deposit: Uint128,
+    pub refund_grace_seconds: u64,
     #[cfg(feature = "test-only-witness")]
     pub test_only_subjects: Vec<TestOnlySubject>,
     /// non-empty when test_only_subjects is non-empty

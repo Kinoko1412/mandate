@@ -93,6 +93,15 @@ fn a(s: &str) -> Addr {
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn setup(deposit: u128, test_only: Vec<(&str, &str)>) -> Env {
+    setup_with(deposit, test_only, None)
+}
+
+/// the window of `create()` ends at NOW + 3600: move past it (licenses can be bought only after the window)
+fn close(e: &mut Env) {
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 3601));
+}
+
+fn setup_with(deposit: u128, test_only: Vec<(&str, &str)>, refund_grace_seconds: Option<u64>) -> Env {
     let table: Table = Rc::new(RefCell::new(HashMap::new()));
     let mut app = AppBuilder::default().with_stargate(MockDid(table.clone())).build(|r, _, s| {
         for who in ["owner", "buyer", "wit1", "wit2", "wit3", "wit4", "wit5", "tst1", "tst2", "tst3", "tst4", "creator", "pub1"] {
@@ -112,6 +121,7 @@ fn setup(deposit: u128, test_only: Vec<(&str, &str)>) -> Env {
             denom: DENOM.into(),
             min_kyc_level: 1,
             deposit: Uint128::new(deposit),
+            refund_grace_seconds,
             #[cfg(feature = "test-only-witness")]
             test_only_subjects: subs,
         },
@@ -230,7 +240,7 @@ fn test_only_cap_and_separation() {
     let mut app = AppBuilder::default().with_stargate(MockDid(table)).build(|_, _, _| {});
     let id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
     let subs = |n: usize| (0..n).map(|i| TestOnlySubject { witness: format!("tst{i}"), did_address: format!("pub{i}") }).collect::<Vec<_>>();
-    let r = app.instantiate_contract(id, a("owner"), &InstantiateMsg { denom: DENOM.into(), min_kyc_level: 1, deposit: Uint128::zero(), test_only_subjects: subs(4) }, &[], "x", None);
+    let r = app.instantiate_contract(id, a("owner"), &InstantiateMsg { denom: DENOM.into(), min_kyc_level: 1, deposit: Uint128::zero(), refund_grace_seconds: None, test_only_subjects: subs(4) }, &[], "x", None);
     assert!(matches!(r.unwrap_err().downcast::<ContractError>().unwrap(), ContractError::TestOnly { .. }));
     // 3 is fine, and the config carries the notice
     let mut e = setup(0, vec![("tst1", "pub1"), ("tst2", "pub2"), ("tst3", "pub3")]);
@@ -280,6 +290,7 @@ fn score_three_acts() {
     assert_eq!(s.total, 30);
     assert!(s.reasons.iter().any(|r| r.contains("same date")));
     // not sellable (min_score 50)
+    close(&mut e);
     let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
     assert_eq!(err(r), ContractError::ScoreTooLow { score: 30, min: 50 });
 
@@ -331,6 +342,7 @@ fn payment_split_by_points_with_test_only_flag() {
     e.table.borrow_mut().insert("pub1".into(), did("2611010000005", "KYC_LEVEL_ONE")); // 15 + 3 = 18? 36 days -> 3 => 18
     submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
     submit(&mut e, "tst1", 180, "wsqq", 0).unwrap();
+    close(&mut e);
     let (b_w1, b_t1, b_cr, b_buyer) = (bal(&e, "wit1"), bal(&e, "tst1"), bal(&e, "creator"), bal(&e, "buyer"));
     // wrong amount is refused
     let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(999, DENOM));
@@ -353,16 +365,20 @@ fn payment_split_by_points_with_test_only_flag() {
 
 #[test]
 fn dust_goes_to_creator_and_empty_event_cannot_be_licensed() {
+    let mut e0 = setup(0, vec![]);
+    create(&mut e0, 100, 0);
+    close(&mut e0);
+    let r = e0.app.execute_contract(a("buyer"), e0.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(100, DENOM));
+    assert!(matches!(err(r), ContractError::Invalid { .. }));
     let mut e = setup(0, vec![]);
     create(&mut e, 100, 0);
-    let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(100, DENOM));
-    assert!(matches!(err(r), ContractError::Invalid { .. }));
     e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO")); // 30
     e.table.borrow_mut().insert("wit2".into(), did("2611010000005", "KYC_LEVEL_ONE")); // 18
     e.table.borrow_mut().insert("wit3".into(), did("2611270190602", "KYC_LEVEL_ONE")); // 15
     for w in ["wit1", "wit2", "wit3"] {
         submit(&mut e, w, 0, "wsqq", 0).unwrap();
     }
+    close(&mut e);
     let cr = bal(&e, "creator");
     e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(100, DENOM)).unwrap();
     // 100*30/63=47, 100*18/63=28, 100*15/63=23 -> 98, dust 2
@@ -386,14 +402,14 @@ fn deposit_forfeit_on_violation_and_refund_for_valid() {
     assert_eq!(w.commits[0].violation.as_deref(), Some("geocell_outside_event"));
     // valid witness
     submit(&mut e, "wit1", 0, "wsqq", 500).unwrap();
-    // payment 1000 + forfeited 500 goes to the single valid witness
-    let b = bal(&e, "wit1");
-    e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM)).unwrap();
-    assert_eq!(bal(&e, "wit1") - b, 1500);
     // deposit claim only after the window
     let r = e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]);
     assert!(matches!(err(r), ContractError::WindowNotEnded {}));
     e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 7200));
+    // payment 1000 + forfeited 500 goes to the single valid witness
+    let b = bal(&e, "wit1");
+    e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM)).unwrap();
+    assert_eq!(bal(&e, "wit1") - b, 1500);
     let b = bal(&e, "wit1");
     e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]).unwrap();
     assert_eq!(bal(&e, "wit1") - b, 500);
@@ -469,6 +485,7 @@ fn adv_b1_buyer_who_is_a_witness_is_rejected() {
     e.table.borrow_mut().insert("pub1".into(), did("2603150000002", "KYC_LEVEL_TWO"));
     submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
     submit(&mut e, "tst1", 120, "wsqq", 0).unwrap();
+    close(&mut e);
     for who in ["wit1", "tst1", "pub1"] {
         let r = e.app.execute_contract(a(who), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
         assert!(matches!(err(r), ContractError::BuyerIsWitness { .. }), "{who}");
@@ -485,6 +502,7 @@ fn adv_b2_payer_with_own_witness_farm_gets_money_back_not_blocked() {
         e.table.borrow_mut().insert(w.into(), did(d, k));
         submit(&mut e, w, b, "wsqq", 0).unwrap();
     }
+    close(&mut e);
     let farm_before: u128 = ["wit1", "wit2", "wit3"].iter().map(|w| bal(&e, w)).sum();
     let buyer_before = bal(&e, "buyer");
     e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM)).unwrap();
@@ -673,6 +691,7 @@ fn prod_b1_buyer_who_is_a_witness_is_rejected() {
     create(&mut e, 1000, 0);
     e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
     submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    close(&mut e);
     let r = e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
     assert!(matches!(err(r), ContractError::BuyerIsWitness { .. }));
 }
@@ -697,9 +716,119 @@ fn sec_claim_deposit_and_instantiate_refuse_funds() {
         denom: DENOM.into(),
         min_kyc_level: 1,
         deposit: Uint128::zero(),
+        refund_grace_seconds: None,
         #[cfg(feature = "test-only-witness")]
         test_only_subjects: vec![],
     };
     let r = e.app.instantiate_contract(id, a("owner"), &msg, &coins(9, DENOM), "wq2", None);
     assert!(matches!(r.unwrap_err().downcast::<ContractError>().expect("ContractError"), ContractError::Invalid { .. }));
+}
+
+// ---- N15 follow-up Q3: a license can be bought only after the event window has ended ----
+
+#[test]
+fn q3_license_only_after_window_ends() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 0); // window_end = NOW + 3600
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    for t in [NOW, NOW + 3600] {
+        e.app.update_block(|b| b.time = Timestamp::from_seconds(t));
+        let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
+        assert!(r.is_err(), "license bought at t={t} while the window was still open");
+        assert_eq!(err(r), ContractError::LicenseWindowOpen { window_end: NOW + 3600 });
+    }
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 3601));
+    e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM)).unwrap();
+}
+
+// ---- N15 follow-up Q2: forfeited deposits must not stay locked ----
+
+const GRACE_DEFAULT: u64 = 86_400;
+
+fn forfeit_setup(grace: Option<u64>) -> Env {
+    let mut e = setup_with(500, vec![], grace);
+    create(&mut e, 1000, 100); // min_score 100: one witness can never sell
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    e.table.borrow_mut().insert("wit2".into(), did("2611010000005", "KYC_LEVEL_ONE"));
+    submit(&mut e, "wit1", 0, "wsqq", 500).unwrap(); // valid
+    submit(&mut e, "wit2", 0, "u4pr", 500).unwrap(); // geocell outside: forfeited
+    e
+}
+fn claim_forfeit(e: &mut Env, who: &str) -> AnyResult<AppResponse> {
+    e.app.execute_contract(a(who), e.c.clone(), &ExecuteMsg::ClaimForfeit { event_id: 1 }, &[])
+}
+fn contract_bal(e: &Env) -> u128 {
+    e.app.wrap().query_balance(e.c.to_string(), DENOM).unwrap().amount.u128()
+}
+
+/// No license sold: after window_end + grace (default 24h) the valid witness has its deposit back and the
+/// forfeited deposit goes to the event creator. Nothing stays in the contract.
+#[test]
+fn q2_unsold_event_forfeits_go_to_creator_after_grace() {
+    let mut e = forfeit_setup(None);
+    let c: ConfigResponse = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Config {}).unwrap();
+    assert_eq!(c.refund_grace_seconds, GRACE_DEFAULT);
+    assert_eq!(contract_bal(&e), 1000);
+    let end = NOW + 3600;
+    // valid witness: deposit back right after the window (unchanged rule)
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(end + 1));
+    let w = bal(&e, "wit1");
+    e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]).unwrap();
+    assert_eq!(bal(&e, "wit1") - w, 500);
+    // forfeit: not before the grace period is over (boundary end + grace is still inside)
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(end + GRACE_DEFAULT));
+    assert_eq!(err(claim_forfeit(&mut e, "creator")), ContractError::GraceNotOver { claimable_after: end + GRACE_DEFAULT });
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(end + GRACE_DEFAULT + 1));
+    // only the creator; the forfeited witness gets nothing
+    assert_eq!(err(claim_forfeit(&mut e, "wit2")), ContractError::Unauthorized {});
+    assert!(matches!(err(e.app.execute_contract(a("wit2"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[])), ContractError::NothingToClaim {}));
+    let cr = bal(&e, "creator");
+    claim_forfeit(&mut e, "creator").unwrap();
+    assert_eq!(bal(&e, "creator") - cr, 500);
+    assert_eq!(contract_bal(&e), 0);
+    assert_eq!(err(claim_forfeit(&mut e, "creator")), ContractError::NothingToClaim {});
+    let ev: EventResponse = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Event { event_id: 1 }).unwrap();
+    assert!(ev.event.pool_forfeit.is_zero());
+}
+
+/// The grace period is set at instantiate; at most 30 days.
+#[test]
+fn q2_grace_is_configurable_and_bounded() {
+    let mut e = forfeit_setup(Some(60));
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 3600 + 60));
+    assert!(matches!(err(claim_forfeit(&mut e, "creator")), ContractError::GraceNotOver { .. }));
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 3600 + 61));
+    claim_forfeit(&mut e, "creator").unwrap();
+
+    let id = e.app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    let msg = InstantiateMsg {
+        denom: DENOM.into(),
+        min_kyc_level: 1,
+        deposit: Uint128::zero(),
+        refund_grace_seconds: Some(30 * 86_400 + 1),
+        #[cfg(feature = "test-only-witness")]
+        test_only_subjects: vec![],
+    };
+    let r = e.app.instantiate_contract(id, a("owner"), &msg, &[], "wq3", None);
+    assert!(matches!(r.unwrap_err().downcast::<ContractError>().expect("ContractError"), ContractError::Invalid { .. }));
+}
+
+/// Sold before the grace ended: the forfeit was paid to the valid witnesses with the license, as before.
+#[test]
+fn q2_sold_event_forfeit_is_split_not_sent_to_creator() {
+    let mut e = setup_with(500, vec![], None);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    e.table.borrow_mut().insert("wit2".into(), did("2611010000005", "KYC_LEVEL_ONE"));
+    submit(&mut e, "wit1", 0, "wsqq", 500).unwrap();
+    submit(&mut e, "wit2", 0, "u4pr", 500).unwrap();
+    close(&mut e);
+    let w = bal(&e, "wit1");
+    e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM)).unwrap();
+    assert_eq!(bal(&e, "wit1") - w, 1500);
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 3600 + GRACE_DEFAULT + 1));
+    assert_eq!(err(claim_forfeit(&mut e, "creator")), ContractError::NothingToClaim {});
+    e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]).unwrap();
+    assert_eq!(contract_bal(&e), 0);
 }
