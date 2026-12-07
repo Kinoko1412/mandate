@@ -16,3 +16,10 @@ const byDid = (a: any, b: any) => (a.did < b.did ? -1 : 1);
 ok('points', [...ev.commits].sort(byDid).map((c) => c.points), [...chain].sort(byDid).map((c: any) => c.points));
 ok('act2 total (Rust test: 30)', score(EVENTS[1].commits).total, 30);
 ok('act3 total (Rust test: 95)', score(EVENTS[2].commits).total, 95);
+// N15 Q3: buying is possible only after the event window has closed
+import { buyState } from './license.ts';
+ok('buy: window open -> disabled', buyState({ sellable: true, windowClosed: false, bought: false, score: 95, min: 60 }).enabled, false);
+ok('buy: window open -> reason shown', buyState({ sellable: true, windowClosed: false, bought: false, score: 95, min: 60 }).reason.includes('window'), true);
+ok('buy: closed + sellable -> enabled', buyState({ sellable: true, windowClosed: true, bought: false, score: 95, min: 60 }).enabled, true);
+ok('buy: closed + low score -> disabled', buyState({ sellable: false, windowClosed: true, bought: false, score: 30, min: 60 }).enabled, false);
+ok('buy: bought -> disabled', buyState({ sellable: true, windowClosed: true, bought: true, score: 95, min: 60 }).enabled, false);

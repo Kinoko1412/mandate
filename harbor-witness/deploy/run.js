@@ -9,6 +9,21 @@ const B = {
   borrowedA: 'me1qeajhthms2e0uhyy4mhjj40mcr5rjgfdn8phfk', // public DID 2603021194382 (TEST ONLY)
   borrowedB: 'me1tes4hhrew6uurw5e4dnnlydenre9y7g4x52c39', // public DID 2602273538161 (TEST ONLY)
 };
+// Block time (seconds) of the latest block: buy_license is accepted only when it is > window_end.
+async function chainTime() {
+  const r = await L.http('GET', '/cosmos/base/tendermint/v1beta1/blocks/latest');
+  const t = r.json && r.json.block && r.json.block.header && r.json.block.header.time;
+  if (!t) throw new Error('cannot read latest block time');
+  return Math.floor(Date.parse(t) / 1000);
+}
+async function waitWindowEnd(windowEnd) {
+  for (;;) {
+    const t = await chainTime();
+    if (t > windowEnd) return t;
+    console.log('waiting for the event window to end:', windowEnd - t + 1, 's');
+    await new Promise((res) => setTimeout(res, Math.min(30, Math.max(3, windowEnd - t + 2)) * 1000));
+  }
+}
 function save() { fs.writeFileSync(OUT, JSON.stringify(results, (k, v) => (typeof v === 'bigint' ? v.toString() : v), 2)); }
 async function step(name, wallet, msg, extra = {}) {
   const r = await L.signAndBroadcast(wallet, [msg]);
@@ -41,7 +56,11 @@ async function step(name, wallet, msg, extra = {}) {
   results.contract = c; console.log('contract', c); save();
 
   const now = Math.floor(Date.now() / 1000);
-  await step('3 create_event', owner, L.M.execute(owner.address, c, { create_event: { title: 'TEST ONLY demo: bridge incident', geocell: 'wsqq', window_start: now - 120, window_end: now + 3600, license_price: '3000', min_score: 60 } }));
+  // Licenses can be bought only after the window ends (N15 Q3), so the demo uses a short window.
+  const windowSeconds = Number(process.env.WINDOW_SECONDS || 300);
+  const windowEnd = now + windowSeconds;
+  results.windowEnd = windowEnd;
+  await step('3 create_event', owner, L.M.execute(owner.address, c, { create_event: { title: 'TEST ONLY demo: bridge incident', geocell: 'wsqq', window_start: now - 120, window_end: windowEnd, license_price: '3000', min_score: 60 } }));
 
   // Act 1: no witnesses yet -> the buyer cannot license (simulate fails, no tx is sent)
   try { await step('3b buy with 0 witnesses (expected to fail)', seller, L.M.execute(seller.address, c, { buy_license: { event_id: 1 } }, 3000)); }
@@ -57,11 +76,19 @@ async function step(name, wallet, msg, extra = {}) {
   console.log('score', JSON.stringify(results.score));
   save();
 
+  // The buyer must not be a witness (BuyerIsWitness); owner, agent and seller all witnessed above.
+  if (!process.env.BUYER_ROLE) {
+    results.buy_skipped = 'set BUYER_ROLE to a key-file role that is not one of the three witnesses (owner/agent/seller)';
+    save(); console.log('buy skipped:', results.buy_skipped); return;
+  }
+  const buyer = await L.loadWallet(process.env.BUYER_ROLE);
+  results.addresses.buyer = buyer.address;
+  results.chainTimeAtBuy = await waitWindowEnd(windowEnd);
   const before = await bal();
-  await step('7 buy_license (buyer pays 3000 umec, split by points)', owner, L.M.execute(owner.address, c, { buy_license: { event_id: 1 } }, 3000));
+  await step('7 buy_license (buyer pays 3000 umec, split by points)', buyer, L.M.execute(buyer.address, c, { buy_license: { event_id: 1 } }, 3000));
   results.balanceAfter = await bal();
   results.balanceBeforeBuy = before;
-  results.license = await L.smartQuery(c, { license: { event_id: 1, buyer: owner.address } });
+  results.license = await L.smartQuery(c, { license: { event_id: 1, buyer: buyer.address } });
   save();
   console.log('done', JSON.stringify(results.license));
 })().catch((e) => { results.error = String(e.message).slice(0, 400); save(); console.error('ERR', results.error); process.exit(1); });

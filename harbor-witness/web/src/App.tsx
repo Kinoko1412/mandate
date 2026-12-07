@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { DIRECTORY, EVENTS, NOW, ONCHAIN_BUY_TX, TX_URL, mk } from './data.ts';
 import type { EventRec } from './data.ts';
 import { score } from './scoring.ts';
+import { buyState } from './license.ts';
 import type { Commit, Score } from './scoring.ts';
 
 async function sha256Hex(file: File): Promise<string> {
@@ -82,6 +83,8 @@ export function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const msgRef = useRef<HTMLParagraphElement>(null);
   const [bought, setBought] = useState<Record<number, boolean>>({});
+  // event window per event (simulated clock). The on-chain run is a finished record, so its window is closed.
+  const [closed, setClosed] = useState<Record<number, boolean>>(() => Object.fromEntries(EVENTS.filter((e) => e.onchain).map((e) => [e.id, true])));
 
   useEffect(() => { setMsg(null); setOutside(false); }, [sel]);
   useEffect(() => { if (msg) msgRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [msg]);
@@ -92,7 +95,7 @@ export function App() {
   function submit() {
     const d = DIRECTORY[didIdx];
     if (!hash) return setMsg({ ok: false, text: 'Choose a photo first: its sha256 is computed in this browser; the photo never leaves it.' });
-    if (outside) return setMsg({ ok: false, text: 'Flagged outside_time_window: the block time is outside the event window. With a deposit the commit is recorded as forfeited, without a deposit it is rejected (Violation). Either way it is not counted.' });
+    if (outside || closed[ev.id]) return setMsg({ ok: false, text: 'Flagged outside_time_window: the block time is outside the event window. With a deposit the commit is recorded as forfeited, without a deposit it is rejected (Violation). Either way it is not counted.' });
     if (!d.did) return setMsg({ ok: false, text: 'Rejected (NoMeId): this account has no ME ID, so the commit does not count. Score unchanged.' });
     if (ev.commits.some((c) => c.did === d.did)) return setMsg({ ok: false, text: `Rejected (DuplicateDid): DID ${d.did} already witnessed this event.` });
     if (!geocell.startsWith(ev.geocell)) return setMsg({ ok: false, text: 'Objective violation (geocell_outside_event): with a deposit this would be forfeited.' });
@@ -103,12 +106,13 @@ export function App() {
 
   const totalPts = ev.commits.reduce((s, c) => s + c.points, 0);
   const sellable = sAll.witnesses > 0 && sAll.total >= ev.min_score;
+  const buy = buyState({ sellable, windowClosed: !!closed[ev.id], bought: !!bought[ev.id], score: sAll.total, min: ev.min_score });
 
   return (
     <div class="app">
       <header>
         <h1>Witness Quorum <span>v2</span></h1>
-        <p class="howto"><b>What this is:</b> a demo of how many unrelated, ME-verified people photographing the same event raise a trust score. <b>What to do:</b> 1) read Act 1 and its score, 2) press Simulate commit below (pick any photo), 3) compare with Act 3. Nothing is sent anywhere.</p>
+        <p class="howto"><b>What this is:</b> a demo of how many unrelated, ME-verified people photographing the same event raise a trust score. <b>What to do:</b> 1) read Act 1 and its score, 2) press Simulate commit below (pick any photo), 3) compare with Act 3; there, close the event window, then buy the license. Nothing is sent anywhere.</p>
         <details class="gloss"><summary>Terms in plain words</summary>
           <p><b>commit</b>: one witness's signed claim "I photographed this event". <b>geocell</b>: a short code for the map square. <b>Bearing / Pitch</b>: the compass direction and tilt of the camera. <b>sha256</b>: a fingerprint of the photo, made in your browser; the photo is not uploaded. <b>ME ID / DID</b>: the number of a person's identity on Meta Earth. <b>umec</b>: the smallest unit of the MEC token (test money here). <b>corroborated</b>: enough independent witnesses to reach the score threshold.</p>
         </details>
@@ -203,9 +207,12 @@ export function App() {
           <div class="card">
             <h2>License and payout</h2>
             <p>Price {ev.price} umec | min score {ev.min_score}</p>
-            <button class="primary" disabled={!sellable || bought[ev.id]} onClick={() => setBought({ ...bought, [ev.id]: true })}>
-              {bought[ev.id] ? 'License bought (simulated)' : sellable ? 'Buy license (local simulation)' : 'Score too low to sell'}
+            <p class="fine">Event window ({ev.window}): <b>{closed[ev.id] ? 'closed' : 'open'}</b>{ev.simulated ? ' (simulated clock)' : ''}</p>
+            {!closed[ev.id] && <button type="button" onClick={() => setClosed({ ...closed, [ev.id]: true })}>Close the event window (simulated)</button>}
+            <button class="primary" disabled={!buy.enabled} onClick={() => setBought({ ...bought, [ev.id]: true })}>
+              {buy.label}
             </button>
+            {buy.reason && <p class="fine">{buy.reason}</p>}
             {bought[ev.id] && (
               <table class="bd">
                 <tbody>
