@@ -22,25 +22,72 @@ enum CrateKind {
     NotCosmwasm,
 }
 
-/// Nearest Cargo.toml at or above `dir` (not above `top`): cdylib = contract, cosmwasm-std without cdylib = library,
-/// no cosmwasm dependency = not a contract at all. No manifest (loose files, fixtures) counts as contract.
-fn crate_kind(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, CrateKind>) -> CrateKind {
+#[derive(Clone, Copy)]
+struct CrateInfo {
+    kind: CrateKind,
+    /// Crate name or path (inside the lint target) says test/mock: findings are downgraded to info.
+    testish: bool,
+}
+
+fn any_rs_contains(dir: &Path, needle: &str, depth: usize) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else { return false };
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            if depth < 8 && name != "target" && name != ".git" && any_rs_contains(&p, needle, depth + 1) {
+                return true;
+            }
+        } else if p.extension().map(|x| x == "rs").unwrap_or(false) && fs::metadata(&p).map(|m| m.len() < MAX_FILE_BYTES).unwrap_or(false) {
+            if fs::read_to_string(&p).map(|t| t.contains(needle)).unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_testish(words_src: &str) -> bool {
+    scan::words(words_src).iter().any(|w| matches!(w.as_str(), "test" | "tests" | "testing" | "mock" | "mocks" | "testutils" | "fixtures"))
+}
+
+/// Nearest Cargo.toml at or above `dir` (not above `top`).
+/// - no cosmwasm dependency: not a contract at all (skipped)
+/// - cdylib AND an `entry_point` in its sources: contract
+/// - off-chain signals (src/main.rs, or tokio/clap/cw-orch/reqwest/tonic/cosmrs in [dependencies]) without that: skipped
+/// - anything else with cosmwasm-std: library (downgraded)
+/// No manifest (loose files, fixtures) counts as contract.
+fn crate_kind(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, CrateInfo>) -> CrateInfo {
     if let Some(k) = cache.get(dir) {
         return *k;
     }
     let k = match fs::read_to_string(dir.join("Cargo.toml")) {
         Ok(t) if t.contains("[package]") => {
-            if t.contains("cdylib") {
-                CrateKind::Contract
-            } else if t.contains("cosmwasm-std") || t.contains("cosmwasm_std") || t.contains("cw-storage") {
-                CrateKind::Library
-            } else {
+            let rel_dir = dir.strip_prefix(top).unwrap_or(dir).to_string_lossy().to_string();
+            let name = t.lines().find_map(|l| l.trim().strip_prefix("name").map(|r| r.trim_start_matches([' ', '=', '"']).trim_end_matches('"').to_string())).unwrap_or_default();
+            let testish = is_testish(&name) || is_testish(&rel_dir);
+            let has_cw = t.contains("cosmwasm-std") || t.contains("cosmwasm_std") || t.contains("cw-storage");
+            let kind = if !has_cw {
                 CrateKind::NotCosmwasm
-            }
+            } else if t.contains("cdylib") && any_rs_contains(dir, "entry_point", 0) {
+                CrateKind::Contract
+            } else {
+                let deps = t.split("[dev-dependencies]").next().unwrap_or(&t);
+                let offchain = dir.join("src/main.rs").exists()
+                    || ["tokio", "clap", "cw-orch", "cw_orch", "reqwest", "tonic", "cosmrs"]
+                        .iter()
+                        .any(|d| deps.lines().any(|ln| (ln.starts_with(&format!("{d} ")) || ln.starts_with(&format!("{d}=")) || ln.starts_with(&format!("{d}."))) && !ln.contains("optional")));
+                if offchain { CrateKind::NotCosmwasm } else { CrateKind::Library }
+            };
+            CrateInfo { kind, testish }
         }
         _ => match dir.parent() {
             Some(par) if dir != top && par.starts_with(top) => crate_kind(par, top, cache),
-            _ => CrateKind::Contract,
+            _ => CrateInfo { kind: CrateKind::Contract, testish: false },
         },
     };
     cache.insert(dir.to_path_buf(), k);
@@ -139,13 +186,13 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     });
 
     // Classify each file by its crate manifest: contract (cdylib), library, or not CosmWasm at all (skipped).
-    let mut kinds: HashMap<String, CrateKind> = HashMap::new();
-    let mut cache: HashMap<PathBuf, CrateKind> = HashMap::new();
+    let mut kinds: HashMap<String, CrateInfo> = HashMap::new();
+    let mut cache: HashMap<PathBuf, CrateInfo> = HashMap::new();
     let top = if meta.is_dir() { target.to_path_buf() } else { target.parent().unwrap_or(Path::new(".")).to_path_buf() };
     let mut not_cosmwasm = 0usize;
     parsed.retain(|(name, p, _)| {
         let k = crate_kind(p.parent().unwrap_or(Path::new(".")), &top, &mut cache);
-        if k == CrateKind::NotCosmwasm {
+        if k.kind == CrateKind::NotCosmwasm {
             not_cosmwasm += 1;
             return false;
         }
@@ -166,9 +213,14 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     for (name, _, f) in &parsed {
         let mut sc = Scanner::new(name, &consts, scan::file_mentions_mec(f));
         sc.visit_file(f);
-        let lib = kinds.get(name) == Some(&CrateKind::Library);
+        let info = kinds.get(name).copied().unwrap_or(CrateInfo { kind: CrateKind::Contract, testish: false });
+        let lib = info.kind == CrateKind::Library;
         for mut fi in std::mem::take(&mut sc.out) {
-            if lib && fi.rule != "ME001" {
+            if info.testish && fi.rule != "ME001" {
+                fi.severity = Severity::Info;
+                fi.confidence = Confidence::Low;
+                fi.message.push_str(" [test/mock crate: not part of a deployed contract]");
+            } else if lib && fi.rule != "ME001" {
                 // Library crates only matter if linked into a contract wasm: drop weak guesses, downgrade the rest.
                 if fi.confidence == Confidence::Low && (fi.rule == "ME002" || fi.rule == "ME003") {
                     continue;
@@ -291,13 +343,23 @@ fn reachability(facts: &[FnFacts]) -> (HashSet<String>, HashSet<String>, bool) {
 fn me001(facts: &[FnFacts]) -> Vec<Finding> {
     let (gate, display, have_entries) = reachability(facts);
     let unsafe_wrappers: HashSet<&str> = facts.iter().filter(|f| f.mentions_did_path && !f.compares_address).map(|f| f.name.as_str()).collect();
+    // A function that compares an `.address` and takes the wrapper's return type as a parameter is a "verifier":
+    // callers that hand the record to it count as verified.
+    const STD: [&str; 14] = ["Result", "StdResult", "Option", "Vec", "String", "Box", "Addr", "Binary", "Response", "Self", "bool", "Deps", "DepsMut", "QuerierWrapper"];
+    let wrapper_ret: HashSet<&str> = facts.iter().filter(|f| unsafe_wrappers.contains(f.name.as_str())).flat_map(|f| f.ret_idents.iter().map(|s| s.as_str())).filter(|s| !STD.contains(s)).collect();
+    let verifiers: HashSet<&str> = facts
+        .iter()
+        .filter(|f| f.compares_address && !f.mentions_did_path && f.param_idents.iter().any(|p| wrapper_ret.contains(p.as_str())))
+        .map(|f| f.name.as_str())
+        .collect();
     let mut out = vec![];
     let mut called: HashSet<&str> = HashSet::new();
     for f in facts {
+        let verified = f.compares_address || f.calls.iter().any(|c| verifiers.contains(c.name.as_str()));
         for c in &f.calls {
             if unsafe_wrappers.contains(c.name.as_str()) && c.name != f.name {
                 called.insert(c.name.as_str());
-                if !f.compares_address {
+                if !verified {
                     let (severity, confidence, role) = if gate.contains(&f.name) {
                         (Severity::High, Confidence::High, "APPROVAL GATE: reachable from an execute/instantiate/migrate/sudo/reply entry point, so a wrong record can let a payment or state change through.")
                     } else if display.contains(&f.name) {
@@ -325,7 +387,7 @@ fn me001(facts: &[FnFacts]) -> Vec<Finding> {
         if f.mentions_did_path && !f.compares_address && !called.contains(f.name.as_str()) {
             out.push(Finding {
                 rule: "ME001",
-                severity: Severity::Medium,
+                severity: if gate.contains(&f.name) { Severity::High } else { Severity::Medium },
                 confidence: Confidence::Medium,
                 file: f.file.clone(),
                 line: f.line,

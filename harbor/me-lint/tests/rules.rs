@@ -167,9 +167,9 @@ const SYNTHETIC: &[(&str, Option<&str>)] = &[
     ("s13_unrelated_million_ok", None),
     ("s14_mec_pow6_bad", Some("ME004")),
 ];
-/// Rules-v2 behaviour that disagrees with ground truth (documented, to be addressed in v3).
-const KNOWN_FALSE_NEGATIVES: &[&str] = &["s08_wrong_party_unrelated_address_bad"];
-const KNOWN_FALSE_POSITIVES: &[&str] = &["s06_compare_in_other_fn_ok"];
+/// Rules behaviour that disagrees with ground truth. v2 had s08 (false negative) and s06 (false positive); both fixed in v3.
+const KNOWN_FALSE_NEGATIVES: &[&str] = &[];
+const KNOWN_FALSE_POSITIVES: &[&str] = &[];
 
 #[test]
 fn synthetic_me_fixtures_match_documented_behaviour() {
@@ -193,4 +193,31 @@ fn synthetic_s09_gate_and_display_severities() {
     let r = fixture("synthetic_me/s09_query_and_execute_bad");
     let me001: Vec<_> = r.findings.iter().filter(|f| f.rule == "ME001").collect();
     assert!(!me001.is_empty() && me001.iter().all(|f| f.severity == me_lint::Severity::High), "shared helper reachable from execute is a gate: {me001:?}");
+}
+
+#[test]
+fn synthetic_s01_inline_in_execute_is_high() {
+    let r = fixture("synthetic_me/s01_direct_inline_bad");
+    let f = r.findings.iter().find(|f| f.rule == "ME001").expect("ME001");
+    assert_eq!(f.severity, me_lint::Severity::High);
+}
+#[test]
+fn const_evaluated_float_casts_are_not_reported() {
+    assert!(fixture("me003_const_ok").findings.is_empty());
+}
+#[test]
+fn float_cast_in_fn_is_low_confidence() {
+    let r = fixture("me003_cast_low");
+    assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
+    assert_eq!((r.findings[0].severity, r.findings[0].confidence), (me_lint::Severity::Low, me_lint::Confidence::Low));
+}
+#[test]
+fn cdylib_without_entry_point_and_offchain_deps_is_skipped() {
+    let r = fixture("offchain_crate");
+    assert!(r.findings.is_empty() && r.files_scanned == 0, "{:?}", r.findings);
+}
+#[test]
+fn test_named_crate_is_downgraded_to_info() {
+    let r = fixture("test_crate");
+    assert!(!r.findings.is_empty() && r.findings.iter().all(|f| f.severity == me_lint::Severity::Info), "{:?}", r.findings);
 }

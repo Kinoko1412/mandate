@@ -1,0 +1,10 @@
+[package]
+name = "fx-deploy"
+version = "0.1.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cosmwasm-std = "1.5"
+tokio = "1"

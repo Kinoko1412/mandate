@@ -28,6 +28,9 @@ pub struct FnFacts {
     pub compares_address: bool,
     /// Carries `#[entry_point]` (possibly via cfg_attr).
     pub entry_attr: bool,
+    /// Type identifiers appearing in parameter types / return type (for ME001 verifier detection).
+    pub param_idents: Vec<String>,
+    pub ret_idents: Vec<String>,
     pub calls: Vec<Call>,
 }
 
@@ -148,11 +151,13 @@ pub struct Scanner<'a> {
     pub facts: Vec<FnFacts>,
     stack: Vec<FnFacts>,
     mec_ctx: bool,
+    /// >0 while inside a const/static initialiser (compile-time evaluated: floats there never reach wasm).
+    const_depth: usize,
 }
 
 impl<'a> Scanner<'a> {
     pub fn new(file: &'a str, consts: &'a HashMap<String, String>, mec_ctx: bool) -> Self {
-        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx }
+        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0 }
     }
 
     fn symbol(&self) -> Option<String> {
@@ -166,10 +171,21 @@ impl<'a> Scanner<'a> {
         self.out.push(Finding { rule, severity, confidence, file: self.file.to_string(), line, column, symbol, title, message, suggestion: suggestion.to_string() });
     }
 
-    fn enter(&mut self, name: &syn::Ident, attrs: &[syn::Attribute]) {
+    fn enter(&mut self, sig: &syn::Signature, attrs: &[syn::Attribute]) {
+        let name = &sig.ident;
         let (line, col) = pos(name.span());
         let entry_attr = attrs.iter().any(|a| a.meta.to_token_stream().to_string().contains("entry_point"));
-        self.stack.push(FnFacts { name: name.to_string(), file: self.file.to_string(), line, col, entry_attr, ..Default::default() });
+        let mut param_idents = vec![];
+        for arg in &sig.inputs {
+            if let syn::FnArg::Typed(pt) = arg {
+                type_idents(&pt.ty, &mut param_idents);
+            }
+        }
+        let mut ret_idents = vec![];
+        if let syn::ReturnType::Type(_, t) = &sig.output {
+            type_idents(t, &mut ret_idents);
+        }
+        self.stack.push(FnFacts { name: name.to_string(), file: self.file.to_string(), line, col, entry_attr, param_idents, ret_idents, ..Default::default() });
     }
 
     fn leave(&mut self) {
@@ -310,10 +326,36 @@ fn macro_tokens(m: &syn::Macro) -> Vec<Tok> {
     v
 }
 
+fn type_idents(t: &syn::Type, out: &mut Vec<String>) {
+    struct T<'a>(&'a mut Vec<String>);
+    impl<'ast> Visit<'ast> for T<'_> {
+        fn visit_path_segment(&mut self, i: &'ast syn::PathSegment) {
+            self.0.push(i.ident.to_string());
+            visit::visit_path_segment(self, i);
+        }
+    }
+    T(out).visit_type(t);
+}
+
+/// Some(true) = only literals and contains a float literal; Some(false) = only literals, no float; None = not constant.
+fn literal_only(e: &syn::Expr) -> Option<bool> {
+    use syn::Expr::*;
+    match e {
+        Lit(l) => Some(matches!(l.lit, syn::Lit::Float(_))),
+        Paren(p) => literal_only(&p.expr),
+        Group(g) => literal_only(&g.expr),
+        Unary(u) => literal_only(&u.expr),
+        Binary(b) => Some(literal_only(&b.left)? | literal_only(&b.right)?),
+        _ => None,
+    }
+}
+
 struct AddrFinder(bool);
 impl<'ast> Visit<'ast> for AddrFinder {
     fn visit_expr_field(&mut self, i: &'ast syn::ExprField) {
-        if matches!(&i.member, syn::Member::Named(n) if n == "address") {
+        // `env.contract.address` is the contract's own address, never part of a DID record.
+        let own = matches!(&*i.base, syn::Expr::Field(b) if matches!(&b.member, syn::Member::Named(n) if n == "contract"));
+        if matches!(&i.member, syn::Member::Named(n) if n == "address") && !own {
             self.0 = true;
         }
         visit::visit_expr_field(self, i);
@@ -341,7 +383,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if attrs_are_test(&i.attrs) {
             return;
         }
-        self.enter(&i.sig.ident, &i.attrs);
+        self.enter(&i.sig, &i.attrs);
         self.check_units(i.to_token_stream());
         visit::visit_item_fn(self, i);
         self.leave();
@@ -350,7 +392,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if attrs_are_test(&i.attrs) {
             return;
         }
-        self.enter(&i.sig.ident, &i.attrs);
+        self.enter(&i.sig, &i.attrs);
         self.check_units(i.to_token_stream());
         visit::visit_impl_item_fn(self, i);
         self.leave();
@@ -359,24 +401,42 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if attrs_are_test(&i.attrs) {
             return;
         }
-        self.enter(&i.sig.ident, &i.attrs);
+        self.enter(&i.sig, &i.attrs);
         visit::visit_trait_item_fn(self, i);
         self.leave();
     }
     fn visit_item_const(&mut self, i: &'ast syn::ItemConst) {
         self.check_units(i.to_token_stream());
         self.check_fee(&i.ident.to_string(), &i.expr);
-        visit::visit_item_const(self, i);
+        for a in &i.attrs {
+            self.visit_attribute(a);
+        }
+        self.visit_type(&i.ty);
+        self.const_depth += 1;
+        self.visit_expr(&i.expr);
+        self.const_depth -= 1;
     }
     fn visit_item_static(&mut self, i: &'ast syn::ItemStatic) {
         self.check_units(i.to_token_stream());
         self.check_fee(&i.ident.to_string(), &i.expr);
-        visit::visit_item_static(self, i);
+        for a in &i.attrs {
+            self.visit_attribute(a);
+        }
+        self.visit_type(&i.ty);
+        self.const_depth += 1;
+        self.visit_expr(&i.expr);
+        self.const_depth -= 1;
     }
     fn visit_impl_item_const(&mut self, i: &'ast syn::ImplItemConst) {
         self.check_units(i.to_token_stream());
         self.check_fee(&i.ident.to_string(), &i.expr);
-        visit::visit_impl_item_const(self, i);
+        for a in &i.attrs {
+            self.visit_attribute(a);
+        }
+        self.visit_type(&i.ty);
+        self.const_depth += 1;
+        self.visit_expr(&i.expr);
+        self.const_depth -= 1;
     }
     fn visit_local(&mut self, i: &'ast syn::Local) {
         if let Some(init) = &i.init {
@@ -500,6 +560,24 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         }
         visit::visit_type_path(self, i);
     }
+    fn visit_expr_cast(&mut self, i: &'ast syn::ExprCast) {
+        let int_target = matches!(&*i.ty, syn::Type::Path(p) if p.path.segments.last().map(|s| matches!(s.ident.to_string().as_str(), "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize")).unwrap_or(false));
+        if int_target && literal_only(&i.expr) == Some(true) {
+            if self.const_depth == 0 {
+                self.push(
+                    "ME003",
+                    Severity::Low,
+                    Confidence::Low,
+                    syn::spanned::Spanned::span(i),
+                    "Floating-point risk (wasmvm 1.4.1 rejects floats)",
+                    "float literal cast to an integer (`1e9 as u128` style). It is almost certainly constant-folded by the compiler, so it is reported with low confidence; verify the built wasm has no float opcodes.".into(),
+                    "Write the integer literal directly (e.g. 1_000_000_000) so no float is involved at all.",
+                );
+            }
+            return;
+        }
+        visit::visit_expr_cast(self, i);
+    }
     fn visit_lit_float(&mut self, i: &'ast syn::LitFloat) {
         self.push_float(i.span(), format!("float literal `{}`", i));
     }
@@ -545,7 +623,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
         let toks = macro_tokens(m);
         let mname = m.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
-        let has_addr = toks.iter().any(|t| t.is_ident && t.text == "address");
+        let has_addr = toks.iter().enumerate().any(|(k, t)| t.is_ident && t.text == "address" && !(k >= 2 && toks[k - 1].text == "." && toks[k - 2].text == "contract"));
         if has_addr {
             let eq_macro = matches!(mname.as_str(), "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne");
             let punct_cmp = toks.windows(2).any(|w| (w[0].text == "=" || w[0].text == "!") && w[1].text == "=");
@@ -588,6 +666,9 @@ impl Scanner<'_> {
     }
 
     fn push_float(&mut self, span: Span, what: String) {
+        if self.const_depth > 0 {
+            return;
+        }
         self.push(
             "ME003",
             Severity::High,
