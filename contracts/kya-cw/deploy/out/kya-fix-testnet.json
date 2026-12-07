@@ -222,5 +222,82 @@
     "owner": "141180465",
     "agent": "199841258",
     "seller": "234946016"
-  }
+  },
+  "feeSplitRecon": {
+    "rule": "me-hub v2.0.18 app/ante/fee_deduct.go: fee split 10% dev / 20% val-or-proposer / 30% global pool / remainder (40%) to contract creator when tx has exactly one wasm Execute-type msg",
+    "rows": [
+      {
+        "step": "3a deposit 3000 (A)",
+        "hash": "C7BB6B6737A1B4C8715883C12B28E715E9B6456566B71758B3A5BB3D231BA79C",
+        "fee": "10000",
+        "feeEvt": "10000umec",
+        "feeBackToCreator": 4000,
+        "cum": 4000,
+        "creatorOf": "owner",
+        "allTransfersToCreator": [
+          "4000umec"
+        ]
+      },
+      {
+        "step": "3b grant agent (A)",
+        "hash": "436D9A3DF7E8FB101D7922D87A590F4687F524F72348AAD428B60886DB5C9D28",
+        "fee": "10000",
+        "feeEvt": "10000umec",
+        "feeBackToCreator": 4000,
+        "cum": 8000,
+        "creatorOf": "owner",
+        "allTransfersToCreator": [
+          "4000umec"
+        ]
+      },
+      {
+        "step": "3c spend 1000 umec (A) -> expect ACCEPT",
+        "hash": "894946F86E164A609A15D7906357D787BA1F53E3772F0AFED747FBC7F8BFBAE7",
+        "fee": "10000",
+        "feeEvt": "10000umec",
+        "feeBackToCreator": 4000,
+        "cum": 12000,
+        "creatorOf": "owner",
+        "allTransfersToCreator": [
+          "4000umec"
+        ]
+      },
+      {
+        "step": "4b deposit 2000 (B)",
+        "hash": "0159CD1C8913034A4A9AB29F1A785083465E94D8CB0AD5BBB48301A8604F24BE",
+        "fee": "10000",
+        "feeEvt": "10000umec",
+        "feeBackToCreator": 4000,
+        "cum": 4000,
+        "creatorOf": "seller",
+        "allTransfersToCreator": [
+          "4000umec"
+        ]
+      },
+      {
+        "step": "4c grant agent (B)",
+        "hash": "5E614F68634A686CB9866DB654AB817BE4C1E025D89548A3857069664E2EB366",
+        "fee": "10000",
+        "feeEvt": "10000umec",
+        "feeBackToCreator": 4000,
+        "cum": 8000,
+        "creatorOf": "seller",
+        "allTransfersToCreator": [
+          "4000umec"
+        ]
+      }
+    ],
+    "cumulativeBackOwner": 12000,
+    "cumulativeBackSeller": 8000
+  },
+  "rejectedTx": {
+    "hash": "BCCEE080D4E63779B02E24C809D34288ADDBDCB646DC056661516AF0BEB68DDD",
+    "code": 5,
+    "codespace": "wasm",
+    "rawLog": "failed to execute message; message index: 0: owner has no ME ID on chain: codespace: did, code: 111: execute wasm contract failed",
+    "gasWanted": "300000",
+    "gasUsed": "179228",
+    "height": "5718776"
+  },
+  "rejectedTxNote": "included in block with non-zero code"
 }
