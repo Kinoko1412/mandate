@@ -24,7 +24,8 @@ REST only, no gRPC. Everything builds and runs inside a Linux container (see Bui
 | crate | kind | notes |
 |---|---|---|
 | `me-client` | lib | `Config`, `MeClient` (`get_did`, `get_sub_account_did`, `get_balance`, `get_account`, `send`, `execute_contract`, `get_tx`, `wait_tx`), `Signer`, typed `DidInfo` / `TxResult`. |
-| `me-mcp` | bin | Tools: `get_me_id_status(address)`, `send_mec(to, amount_umec)` (testnet chain-id only, cap 100000 umec), `get_tx(hash)`. |
+| `me-mcp` | bin | Tools: `get_me_id_status(address)`, `send_mec(to, amount_umec)` (testnet chain-id only, cap 100000 umec), `get_tx(hash)`, `lint_contract(path)` (runs me-lint, path confined to `ME_LINT_ROOTS`). |
+| `me-lint` | lib + bin | Static safety checker for CosmWasm contracts targeting ME (rules ME001-ME005). No network access. |
 
 Contract crates are intentionally not included yet. Once the topic is decided, add CosmWasm crates
 (for example one modelled on `contracts/kya-cw` in this repo, which queries ME ID through Stargate
@@ -101,3 +102,35 @@ Smoke test over stdio (initialize, tools/list, three tool calls):
 ## Roadmap
 
 TBD after the topic decision: contract crates, authz/feegrant helpers, richer MCP tools, gRPC if needed.
+
+## me-lint: ME contract safety checker
+
+Static analysis of a CosmWasm contract crate for pitfalls specific to Meta Earth (wasmd v0.43.0, wasmvm 1.4.1).
+Rust sources are parsed with `syn` (AST, not regex); built wasm under `artifacts/*.wasm` is scanned with `wasmparser`.
+It never touches the network.
+
+```sh
+# inside the container (mount the repo so the contract is visible):
+EXTRA_MOUNTS="-v C:/src/mandate-harbor-base:/repo:ro" ./docker.sh "cargo run -q --release -p me-lint -- /repo/contracts/kya-cw"
+me-lint [--format human|json] [--fail-on info|low|medium|high|none] [--allow ME005,..] [--no-wasm] <path>
+me-lint --list-rules
+```
+
+Exit code: 0 clean (or below `--fail-on`, default `high`), 1 findings at or above it, 2 usage/I-O error.
+Each finding has rule code, severity, confidence, `file:line:col`, symbol, message and fix suggestion. `#[cfg(test)]`/`#[test]` code and `tests/`, `target/` directories are skipped.
+
+| code | severity | checks | fix |
+|---|---|---|---|
+| ME001 | high | A function queries `/metaearth.did.Query/Did` (directly or through a wrapper) and neither it nor the caller compares the returned `info.address` with the queried address. A re-issued DID can return another address's record. Reported at the call site; sub-accounts are not found by this query. | Compare `info.address` with the queried address and reject on mismatch. |
+| ME002 | high | Stargate/gRPC path other than `/metaearth.did.Query/Did`, `/metaearth.wstaking.Query/FixedDeposit`, `/metaearth.wstaking.Query/Region` (the only 3 in me-hub `wasm_me_query.go`); a non-constant path is reported with low confidence. | Use a whitelisted path or built-in query. |
+| ME003 | high / medium | `f32`/`f64`, float literals, serde `untagged` / `flatten` / `deserialize_any` (these pull in float code), or float opcodes in `artifacts/*.wasm`. wasmvm 1.4.1 (CosmWasm < 1.5) rejects floats, while a recent `cosmwasm-check` still says OK. | Integer/`Decimal` math, typed structs, re-check the built wasm. |
+| ME004 | medium | `1_000_000`, `1e6`, `pow(6)` or `decimals = 6` in an item that also mentions mec/umec. MEC has 8 decimals (1 MEC = 1e8 umec). | Use `100_000_000`. |
+| ME005 | medium, low confidence | Hardcoded `*fee*` value (not bps/rate/limit) between 1 and 9999 umec; ME minimum fee is about 10000 umec. | Use at least 10_000 umec, keep configurable. |
+
+Known limits: ME001 matches functions and calls by name (no type resolution) and counts any `==`/`!=` involving a `.address` field as a check; ME004/ME005 are heuristics (hence the confidence field). A clean run is not a proof of safety.
+
+### MCP tool `lint_contract(path)`
+
+Returns the me-lint JSON report. `path` is canonicalised (symlinks, `..`) and must lie inside `ME_LINT_ROOTS`
+(PATH-style list, default: the server's working directory), otherwise the call fails with `isError`.
+Smoke test over stdio (initialize, tools/list, one lint call, one refused path): `python -X utf8 scripts/mcp_lint_smoke.py <repo_root> [contract_subdir]`.

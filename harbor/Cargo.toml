@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["me-client", "me-mcp"]
+members = ["me-client", "me-mcp", "me-lint"]
 
 [workspace.package]
 version = "0.1.0"

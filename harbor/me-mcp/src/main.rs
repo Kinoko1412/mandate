@@ -31,6 +31,12 @@ struct HashArgs {
     hash: String,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+struct LintArgs {
+    /// Path to a CosmWasm contract crate (directory), a .rs file or a .wasm file. Must be inside the server's allowed roots (ME_LINT_ROOTS).
+    path: String,
+}
+
 #[derive(Clone)]
 struct Harbor {
     client: Arc<MeClient>,
@@ -75,6 +81,22 @@ impl Harbor {
         match self.client.wait_tx(&hash, Duration::from_secs(60)).await {
             Ok(t) => ok_json(serde_json::json!({"from": signer.address(), "to": a.to, "amount_umec": a.amount_umec, "tx": t})),
             Err(e) => fail(format!("broadcast ok, hash={hash}, but: {e}")),
+        }
+    }
+
+    #[tool(description = "Static-check a CosmWasm contract crate for Meta Earth pitfalls (ME001 DID address not compared, ME002 non-whitelisted Stargate path, ME003 float risk, ME004 MEC 1e6 unit, ME005 low hardcoded fee). Returns the me-lint JSON report. Read-only; path must be inside the allowed lint roots.")]
+    async fn lint_contract(&self, Parameters(a): Parameters<LintArgs>) -> Result<CallToolResult, McpError> {
+        let path = match policy::check_lint_path(&a.path, &policy::lint_roots()) {
+            Ok(p) => p,
+            Err(e) => return fail(e),
+        };
+        match tokio::task::spawn_blocking(move || me_lint::lint_path(&path, &me_lint::Options::default())).await {
+            Ok(Ok(report)) => match serde_json::to_value(&report) {
+                Ok(v) => ok_json(v),
+                Err(e) => fail(e),
+            },
+            Ok(Err(e)) => fail(e),
+            Err(e) => fail(e),
         }
     }
 
