@@ -1,0 +1,181 @@
+{
+  "chain": "mechain_400-1",
+  "steps": [
+    {
+      "step": "1 store_code",
+      "hash": "4AA212CD8D4A891D54142F793ED5827EEDC57AD167B7E042F87F3B098B9951DD",
+      "code": 0,
+      "gas": "22185859",
+      "height": "5719326",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719326",
+        "gas": "22185859"
+      }
+    },
+    {
+      "step": "2 instantiate A (owner with ME ID)",
+      "hash": "5D177F7AC562BB816DF258A11FED7ABAAD6B4D10FB086D1471EBFFA0F7626315",
+      "code": 0,
+      "gas": "200320",
+      "height": "5719328",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719328",
+        "gas": "200320"
+      }
+    },
+    {
+      "step": "3a deposit 3000 (A)",
+      "hash": "13E21B92E2BBE7BEC1F4A30DE8C28D6F2F36048BA6359E108485CBC14DA8239C",
+      "code": 0,
+      "gas": "187515",
+      "height": "5719330",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719330",
+        "gas": "187515"
+      }
+    },
+    {
+      "step": "3b grant agent (A)",
+      "hash": "0294548F770DC5492240491098ECE7E83E83AB98287AD50E7D9E041CF34E4C86",
+      "code": 0,
+      "gas": "195339",
+      "height": "5719332",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719332",
+        "gas": "195339"
+      }
+    },
+    {
+      "step": "3c spend 1000 umec, NO memo (A) -> expect ACCEPT",
+      "hash": "1935C360B9BF9998EBEB568170605103ACD8E4D3F68A1ECEF0572297674C511D",
+      "code": 0,
+      "gas": "203591",
+      "height": "5719334",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719334",
+        "gas": "203591"
+      }
+    },
+    {
+      "step": "4 instantiate B (owner=seller, no ME ID; gas 300000, no simulate, once)",
+      "hash": "6A57B753BDBC275E2AF5F3492810443F9596FB76842A8F47A15627FAC528D430",
+      "code": 0,
+      "gas": "198147",
+      "height": "5719336",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719336",
+        "gas": "198147"
+      }
+    }
+  ],
+  "addresses": {
+    "owner": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "agent": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "seller": "me1kv3fdfgat9ezqzlt2h0ahcnqtqwnnslyap443a"
+  },
+  "wasmSha256": "092243252dbf3b92e058314c4836716dba84ed12e8f3a7359169d7c4190b51da",
+  "balanceBefore": {
+    "owner": "141180465",
+    "agent": "199831258",
+    "seller": "234950016"
+  },
+  "estimate": {
+    "storeGasUsed": 22249997,
+    "storeGasLimit": 31149996,
+    "storeFeeUmec": 623000,
+    "totalUmecApprox": 708000
+  },
+  "codeId": "80",
+  "codeInfo": {
+    "code_id": "80",
+    "data_hash": "092243252DBF3B92E058314C4836716DBA84ED12E8F3A7359169D7C4190B51DA"
+  },
+  "contractA": "me1588525l36yct89vyhf64p23ksvwcalzkvw26tk64zqmwtywt720sucr3g4",
+  "ownerDid": {
+    "found": true,
+    "status": "DID_STATUS_ACTIVE",
+    "kyc": "KYC_LEVEL_ONE"
+  },
+  "statusA_before": {
+    "agent": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "owner": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "me_id_subject": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "has_mandate": true,
+    "revoked": false,
+    "expired": false,
+    "per_tx_limit": "1000",
+    "period_limit": "3000",
+    "remaining_in_period": "3000",
+    "expires_at": 1796644897,
+    "allowed_recipients": null,
+    "total_spent": "0",
+    "owner_me_id": {
+      "found": true,
+      "did": "2611270190602",
+      "status": "DID_STATUS_ACTIVE",
+      "kyc_level": 1,
+      "error": null
+    },
+    "can_spend_now": true,
+    "contract_balance": {
+      "denom": "umec",
+      "amount": "3000"
+    }
+  },
+  "spendNoMemoAttrs": [
+    "action=spend",
+    "agent=me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "owner=me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "to=me1kv3fdfgat9ezqzlt2h0ahcnqtqwnnslyap443a",
+    "amount=1000",
+    "remaining_in_period=2000"
+  ],
+  "statusA_after": {
+    "agent": "me1hjgw84q08gy9h09kuwl6nds5h92ggvj70w5rq7",
+    "owner": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "me_id_subject": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "has_mandate": true,
+    "revoked": false,
+    "expired": false,
+    "per_tx_limit": "1000",
+    "period_limit": "3000",
+    "remaining_in_period": "2000",
+    "expires_at": 1796644897,
+    "allowed_recipients": null,
+    "total_spent": "1000",
+    "owner_me_id": {
+      "found": true,
+      "did": "2611270190602",
+      "status": "DID_STATUS_ACTIVE",
+      "kyc_level": 1,
+      "error": null
+    },
+    "can_spend_now": true,
+    "contract_balance": {
+      "denom": "umec",
+      "amount": "2000"
+    }
+  },
+  "contractBalanceA": "2000",
+  "sellerDid": {
+    "found": false,
+    "error": "codespace did code 111: DID not found"
+  },
+  "balanceAfter": {
+    "owner": "140536465",
+    "agent": "199821258",
+    "seller": "234941016"
+  }
+}
