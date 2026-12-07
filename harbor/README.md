@@ -25,13 +25,13 @@ Repository: https://github.com/Kinoko1412/mandate (private; reviewer access is g
    cd harbor && ./docker.sh "cargo test"
    ```
 4. On-chain record (ME testnet `mechain_400-1`, kya-cw). Current build: code id 80 (full list in `contracts/kya-cw/deploy/out/kya-redeploy-testnet.json`):
-   - contract `me1588525l36yct89vyhf64p23ksvwcalzkvw26tk64zqmwtywt720sucr3g4`
-   - accepted spend tx with no memo field (confirms the empty-memo fix) `1935C360B9BF9998EBEB568170605103ACD8E4D3F68A1ECEF0572297674C511D` (code 0)
+   - contract [`me1588525l36yct89vyhf64p23ksvwcalzkvw26tk64zqmwtywt720sucr3g4`](https://www.explorer-testnet.me/en-US/accountDetails/me1588525l36yct89vyhf64p23ksvwcalzkvw26tk64zqmwtywt720sucr3g4?isContractAddress=true)
+   - accepted spend tx with no memo field (confirms the empty-memo fix) [`1935C360B9BF9998EBEB568170605103ACD8E4D3F68A1ECEF0572297674C511D`](https://www.explorer-testnet.me/en-US/transactions/1935C360B9BF9998EBEB568170605103ACD8E4D3F68A1ECEF0572297674C511D) (code 0)
    - Reject path (owner without ME ID → spend refused) verified on chain with code 79; code 80 verifies the accept path and the empty-memo fix. Earlier build, code id 79 (full list in `contracts/kya-cw/deploy/out/kya-fix-testnet.json`):
-     - store_code tx `856624D6928331CC78A5629C20F5A45E67EA0B93ADB6D427DC71ADCE1A325875`
-     - accepted spend tx `894946F86E164A609A15D7906357D787BA1F53E3772F0AFED747FBC7F8BFBAE7`
-     - rejected spend tx (owner without ME ID, included with code 5) `BCCEE080D4E63779B02E24C809D34288ADDBDCB646DC056661516AF0BEB68DDD`
-     - contract `me1chmdaett2tessxyvy6zvcealchznls7h80eynn3fgxfcy6qludeqvn2nmd`
+     - store_code tx [`856624D6928331CC78A5629C20F5A45E67EA0B93ADB6D427DC71ADCE1A325875`](https://www.explorer-testnet.me/en-US/transactions/856624D6928331CC78A5629C20F5A45E67EA0B93ADB6D427DC71ADCE1A325875)
+     - accepted spend tx [`894946F86E164A609A15D7906357D787BA1F53E3772F0AFED747FBC7F8BFBAE7`](https://www.explorer-testnet.me/en-US/transactions/894946F86E164A609A15D7906357D787BA1F53E3772F0AFED747FBC7F8BFBAE7)
+     - rejected spend tx (owner without ME ID, included with code 5) [`BCCEE080D4E63779B02E24C809D34288ADDBDCB646DC056661516AF0BEB68DDD`](https://www.explorer-testnet.me/en-US/transactions/BCCEE080D4E63779B02E24C809D34288ADDBDCB646DC056661516AF0BEB68DDD)
+     - contract [`me1chmdaett2tessxyvy6zvcealchznls7h80eynn3fgxfcy6qludeqvn2nmd`](https://www.explorer-testnet.me/en-US/accountDetails/me1chmdaett2tessxyvy6zvcealchznls7h80eynn3fgxfcy6qludeqvn2nmd?isContractAddress=true)
 
 Build artifacts: wasm files are not committed (`contracts/kya-cw/artifacts/` is git-ignored). Rebuild with cosmwasm optimizer 0.15.1; the deployed builds are reproducible from their commits: kya-cw code 80 = `092243252dbf3b92e058314c4836716dba84ed12e8f3a7359169d7c4190b51da` (commit 9e4674d), witness code 81 = `01d8d902f43b063fb5efd96bc570b87758e1bd3b81d0c8d4294708ad03fc0194` (harbor/witness 4870a91). The earlier kya-cw build (code 79, `aca7b1dce57643d1962aa80e30766fcbf6706d159e4870915dd504b38e47f8c9`) is superseded.
 
