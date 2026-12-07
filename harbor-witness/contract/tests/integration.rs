@@ -1,0 +1,405 @@
+//! cw-multi-test: Stargate /metaearth.did.Query/Did is a mock that returns the real REST JSON shape.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt::Debug;
+use std::rc::Rc;
+
+use anyhow::bail;
+use cosmwasm_std::{coins, Addr, Api, Binary, BlockInfo, CustomQuery, Querier, Storage, Timestamp, Uint128};
+use cw_multi_test::error::AnyResult;
+use cw_multi_test::{App, AppBuilder, AppResponse, ContractWrapper, CosmosRouter, Executor, Stargate};
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
+use witness_quorum::contract::{execute, instantiate, query};
+use witness_quorum::did::DID_QUERY_PATH;
+use witness_quorum::msg::*;
+use witness_quorum::state::CommitStatus;
+use witness_quorum::ContractError;
+
+const DENOM: &str = "umec";
+/// 2026-12-07 00:00:00 UTC
+const NOW: u64 = 1_796_601_600;
+
+#[derive(Clone)]
+struct Did {
+    did: &'static str,
+    /// address reported inside the record (differs from the queried one when "re-issued")
+    reported: Option<&'static str>,
+    status: &'static str,
+    kyc: &'static str,
+    region: &'static str,
+}
+type Table = Rc<RefCell<HashMap<String, Did>>>;
+struct MockDid(Table);
+
+impl Stargate for MockDid {
+    fn execute<ExecC, QueryC>(&self, _a: &dyn Api, _s: &mut dyn Storage, _r: &dyn CosmosRouter<ExecC = ExecC, QueryC = QueryC>, _b: &BlockInfo, _sender: Addr, t: String, _v: Binary) -> AnyResult<AppResponse>
+    where
+        ExecC: Debug + Clone + PartialEq + JsonSchema + DeserializeOwned + 'static,
+        QueryC: CustomQuery + DeserializeOwned + 'static,
+    {
+        bail!("unexpected stargate msg {t}")
+    }
+    fn query(&self, _a: &dyn Api, _s: &dyn Storage, _q: &dyn Querier, _b: &BlockInfo, path: String, data: Binary) -> AnyResult<Binary> {
+        if path != DID_QUERY_PATH {
+            bail!("'{path}' path is not allowed from the contract");
+        }
+        let d = data.as_slice();
+        assert_eq!(d[0], 0x0a);
+        assert_eq!(d[1] as usize, d.len() - 2);
+        let addr = String::from_utf8(d[2..].to_vec())?;
+        match self.0.borrow().get(&addr) {
+            None => bail!("codespace: did, code: 2: DID not found"),
+            Some(x) => {
+                let rep = x.reported.map(|s| s.to_string()).unwrap_or(addr.clone());
+                Ok(Binary::from(
+                    format!(
+                        r#"{{"info":{{"did":"{}","address":"{}","pubkey":"","status":"{}","regionId":"{}","kycLevel":"{}","sub_account":""}}}}"#,
+                        x.did, rep, x.status, x.region, x.kyc
+                    )
+                    .into_bytes(),
+                ))
+            }
+        }
+    }
+}
+
+type MeApp = App<
+    cw_multi_test::BankKeeper,
+    cosmwasm_std::testing::MockApi,
+    cosmwasm_std::testing::MockStorage,
+    cw_multi_test::FailingModule<cosmwasm_std::Empty, cosmwasm_std::Empty, cosmwasm_std::Empty>,
+    cw_multi_test::WasmKeeper<cosmwasm_std::Empty, cosmwasm_std::Empty>,
+    cw_multi_test::StakeKeeper,
+    cw_multi_test::DistributionKeeper,
+    cw_multi_test::IbcFailingModule,
+    cw_multi_test::GovFailingModule,
+    MockDid,
+>;
+
+struct Env {
+    app: MeApp,
+    table: Table,
+    c: Addr,
+}
+
+fn did(d: &'static str, kyc: &'static str) -> Did {
+    Did { did: d, reported: None, status: "DID_STATUS_ACTIVE", kyc, region: "me_earth" }
+}
+fn a(s: &str) -> Addr {
+    Addr::unchecked(s)
+}
+const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn setup(deposit: u128, test_only: Vec<(&str, &str)>) -> Env {
+    let table: Table = Rc::new(RefCell::new(HashMap::new()));
+    let mut app = AppBuilder::default().with_stargate(MockDid(table.clone())).build(|r, _, s| {
+        for who in ["owner", "buyer", "wit1", "wit2", "wit3", "wit4", "wit5", "tst1", "tst2", "tst3", "tst4", "creator"] {
+            r.bank.init_balance(s, &a(who), coins(1_000_000_000, DENOM)).unwrap();
+        }
+    });
+    app.update_block(|b| b.time = Timestamp::from_seconds(NOW));
+    let id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    let subs = test_only.iter().map(|(w, d)| TestOnlySubject { witness: w.to_string(), did_address: d.to_string() }).collect();
+    let res = app.instantiate_contract(
+        id,
+        a("owner"),
+        &InstantiateMsg { denom: DENOM.into(), min_kyc_level: 1, deposit: Uint128::new(deposit), test_only_subjects: subs },
+        &[],
+        "wq",
+        None,
+    );
+    let c = res.unwrap();
+    Env { app, table, c }
+}
+
+fn create(e: &mut Env, price: u128, min_score: u32) -> u64 {
+    e.app
+        .execute_contract(
+            a("creator"),
+            e.c.clone(),
+            &ExecuteMsg::CreateEvent { title: "bridge collapse".into(), geocell: "wsqq".into(), window_start: NOW - 100, window_end: NOW + 3600, license_price: Uint128::new(price), min_score },
+            &[],
+        )
+        .unwrap();
+    1
+}
+
+fn submit(e: &mut Env, who: &str, bearing: u16, geocell: &str, deposit: u128) -> AnyResult<AppResponse> {
+    let funds = if deposit == 0 { vec![] } else { coins(deposit, DENOM) };
+    e.app.execute_contract(
+        a(who),
+        e.c.clone(),
+        &ExecuteMsg::SubmitWitness { event_id: 1, photo_sha256: SHA.into(), geocell: geocell.into(), bearing_deg: bearing, pitch_deg: 0 },
+        &funds,
+    )
+}
+fn err(r: AnyResult<AppResponse>) -> ContractError {
+    r.unwrap_err().downcast::<ContractError>().expect("ContractError")
+}
+fn score(e: &Env) -> ScoreResponse {
+    e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Score { event_id: 1 }).unwrap()
+}
+fn bal(e: &Env, who: &str) -> u128 {
+    e.app.wrap().query_balance(who, DENOM).unwrap().amount.u128()
+}
+
+#[test]
+fn normal_witness_is_counted() {
+    let mut e = setup(0, vec![]);
+    e.table.borrow_mut().insert("wit1".into(), did("2611270190602", "KYC_LEVEL_ONE"));
+    create(&mut e, 1000, 0);
+    let r = submit(&mut e, "wit1", 90, "wsqqm3", 0).unwrap();
+    assert!(!r.events.iter().any(|ev| ev.attributes.iter().any(|x| x.key == "test_only")));
+    let s = score(&e);
+    assert_eq!(s.real.witnesses, 1);
+    assert_eq!(s.real.headcount_points, 15);
+    // points = 10 + 5 (kyc one) + 0 (10 days old) = 15 -> quality 15*2/3 = 10
+    assert_eq!(s.real.quality_points, 10);
+    assert_eq!(s.real.total, 25);
+    assert_eq!(s.test_only.total, 0);
+    let w: WitnessesResponse = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Witnesses { event_id: 1 }).unwrap();
+    assert_eq!(w.commits[0].issued_ymd_inferred.as_deref(), Some("261127"));
+    assert_eq!(w.commits[0].seniority_days_inferred, Some(10));
+}
+
+#[test]
+fn no_did_and_inactive_and_low_level_rejected() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 0);
+    assert!(matches!(err(submit(&mut e, "wit1", 0, "wsqq", 0)), ContractError::NoMeId { .. }));
+    let mut d = did("2611270190602", "KYC_LEVEL_ONE");
+    d.status = "DID_STATUS_INACTIVE";
+    e.table.borrow_mut().insert("wit1".into(), d);
+    assert!(matches!(err(submit(&mut e, "wit1", 0, "wsqq", 0)), ContractError::NotEligible { .. }));
+    e.table.borrow_mut().insert("wit2".into(), did("2611270190603", "KYC_LEVEL_NONE"));
+    assert!(matches!(err(submit(&mut e, "wit2", 0, "wsqq", 0)), ContractError::NotEligible { kyc_level: 0, .. }));
+    assert_eq!(score(&e).combined.total, 0); // act 1: no valid witness = 0
+}
+
+#[test]
+fn reissued_did_with_other_address_is_rejected() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 0);
+    let mut d = did("2611270190602", "KYC_LEVEL_ONE");
+    d.reported = Some("someone_else");
+    e.table.borrow_mut().insert("wit1".into(), d);
+    assert!(matches!(err(submit(&mut e, "wit1", 0, "wsqq", 0)), ContractError::DidAddressMismatch { .. }));
+    assert_eq!(score(&e).combined.witnesses, 0);
+}
+
+#[test]
+fn same_did_counts_once_per_event() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2611270190602", "KYC_LEVEL_ONE"));
+    submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    assert!(matches!(err(submit(&mut e, "wit1", 180, "wsqq", 0)), ContractError::DuplicateDid { .. }));
+    // a second address reporting the same DID number is also refused
+    e.table.borrow_mut().insert("wit2".into(), did("2611270190602", "KYC_LEVEL_ONE"));
+    assert!(matches!(err(submit(&mut e, "wit2", 180, "wsqq", 0)), ContractError::DuplicateDid { .. }));
+    assert_eq!(score(&e).combined.witnesses, 1);
+}
+
+#[test]
+fn test_only_cap_and_separation() {
+    // more than 3 slots refused at instantiate
+    let table: Table = Rc::new(RefCell::new(HashMap::new()));
+    let mut app = AppBuilder::default().with_stargate(MockDid(table)).build(|_, _, _| {});
+    let id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    let subs = |n: usize| (0..n).map(|i| TestOnlySubject { witness: format!("tst{i}"), did_address: format!("pub{i}") }).collect::<Vec<_>>();
+    let r = app.instantiate_contract(id, a("owner"), &InstantiateMsg { denom: DENOM.into(), min_kyc_level: 1, deposit: Uint128::zero(), test_only_subjects: subs(4) }, &[], "x", None);
+    assert!(matches!(r.unwrap_err().downcast::<ContractError>().unwrap(), ContractError::TestOnly { .. }));
+    // 3 is fine, and the config carries the notice
+    let mut e = setup(0, vec![("tst1", "pub1"), ("tst2", "pub2"), ("tst3", "pub3")]);
+    let cfg: ConfigResponse = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Config {}).unwrap();
+    assert!(cfg.test_only_notice.starts_with("TEST ONLY"));
+    create(&mut e, 1000, 0);
+    // the shop owner is real; t1..t3 use borrowed DIDs (checked at pub1..3, bound to those addresses)
+    e.table.borrow_mut().insert("wit1".into(), did("2611270190602", "KYC_LEVEL_TWO"));
+    e.table.borrow_mut().insert("pub1".into(), did("2605105872869", "KYC_LEVEL_TWO"));
+    e.table.borrow_mut().insert("pub2".into(), did("2605105872870", "KYC_LEVEL_ONE"));
+    e.table.borrow_mut().insert("pub3".into(), did("2601020000001", "KYC_LEVEL_ONE"));
+    e.table.borrow_mut().insert("tst4".into(), did("2611270190609", "KYC_LEVEL_ONE")); // not a slot: treated as real
+    let r = submit(&mut e, "tst1", 0, "wsqq", 0).unwrap();
+    assert!(r.events.iter().any(|ev| ev.attributes.iter().any(|x| x.key == "test_only" && x.value.starts_with("TEST ONLY"))));
+    submit(&mut e, "tst2", 100, "wsqq", 0).unwrap();
+    submit(&mut e, "tst3", 200, "wsqq", 0).unwrap();
+    submit(&mut e, "wit1", 300, "wsqq", 0).unwrap();
+    let s = score(&e);
+    assert_eq!(s.real.witnesses, 1);
+    assert_eq!(s.test_only.witnesses, 3);
+    assert_eq!(s.combined.witnesses, 4);
+    assert!(s.test_only_notice.starts_with("TEST ONLY"));
+    // t1 cannot use its slot twice
+    assert!(matches!(err(submit(&mut e, "tst1", 10, "wsqq", 0)), ContractError::DuplicateDid { .. }));
+    // a borrowed DID whose record points to another address is still refused
+    let mut e2 = setup(0, vec![("tst1", "pub1")]);
+    create(&mut e2, 0, 0);
+    let mut d = did("2605105872869", "KYC_LEVEL_TWO");
+    d.reported = Some("new_owner");
+    e2.table.borrow_mut().insert("pub1".into(), d);
+    assert!(matches!(err(submit(&mut e2, "tst1", 0, "wsqq", 0)), ContractError::DidAddressMismatch { .. }));
+}
+
+#[test]
+fn score_three_acts() {
+    // act 2: three teammates, DIDs numbered on the same day, same bearing, level ONE
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 50);
+    for (w, n) in [("wit1", "2611270190601"), ("wit2", "2611270190602"), ("wit3", "2611270190603")] {
+        e.table.borrow_mut().insert(w.into(), did(n, "KYC_LEVEL_ONE"));
+        submit(&mut e, w, 90, "wsqq", 0).unwrap();
+    }
+    let s = score(&e).real;
+    assert_eq!(s.witnesses, 3);
+    assert_eq!(s.effective_witnesses, 1);
+    // headcount 15 + quality (15*2/3=10) + bearing 0 + region 0 + timing 5
+    assert_eq!(s.total, 30);
+    assert!(s.reasons.iter().any(|r| r.contains("same date")));
+    // not sellable (min_score 50)
+    let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
+    assert_eq!(err(r), ContractError::ScoreTooLow { score: 30, min: 50 });
+
+    // act 3: five unrelated witnesses, different dates / levels / sectors / regions
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 50);
+    let data = [
+        ("wit1", "2501010000001", "KYC_LEVEL_TWO", 10, "me_earth"),   // ~705 days
+        ("wit2", "2603150000002", "KYC_LEVEL_TWO", 100, "me_earth"),  // ~267 days
+        ("wit3", "2606200000003", "KYC_LEVEL_ONE", 200, "ng_lagos"),  // ~170 days
+        ("wit4", "2609010000004", "KYC_LEVEL_TWO", 300, "me_earth"),  // ~97 days
+        ("wit5", "2611010000005", "KYC_LEVEL_ONE", 45, "me_earth"),   // ~36 days
+    ];
+    for (w, n, k, b, r) in data {
+        let mut d = did(n, k);
+        d.region = r;
+        e.table.borrow_mut().insert(w.into(), d);
+        submit(&mut e, w, b, "wsqq", 0).unwrap();
+    }
+    let s = score(&e).real;
+    // points: w1 30, w2 26, w3 18, w4 23, w5 18 -> sum 115 / 5 = 23 -> *2/3 = 15
+    assert_eq!(s.effective_witnesses, 5);
+    assert_eq!(s.headcount_points, 60);
+    assert_eq!(s.quality_points, 15);
+    assert_eq!(s.bearing_points, 10);
+    assert_eq!(s.region_points, 5);
+    assert_eq!(s.timing_points, 5);
+    assert_eq!(s.total, 95);
+}
+
+#[test]
+fn bad_date_format_gets_no_seniority_bonus() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 0, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2613990000001", "KYC_LEVEL_ONE")); // month 13
+    submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    let w: WitnessesResponse = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Witnesses { event_id: 1 }).unwrap();
+    assert_eq!(w.commits[0].issued_ymd_inferred, None);
+    assert_eq!(w.commits[0].seniority_days_inferred, None);
+    assert_eq!(w.commits[0].points, 15);
+}
+
+#[test]
+fn payment_split_by_points_with_test_only_flag() {
+    let mut e = setup(0, vec![("tst1", "pub1")]);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO")); // 30 pts
+    e.table.borrow_mut().insert("pub1".into(), did("2611010000005", "KYC_LEVEL_ONE")); // 15 + 3 = 18? 36 days -> 3 => 18
+    submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    submit(&mut e, "tst1", 180, "wsqq", 0).unwrap();
+    let (b_w1, b_t1, b_cr, b_buyer) = (bal(&e, "wit1"), bal(&e, "tst1"), bal(&e, "creator"), bal(&e, "buyer"));
+    // wrong amount is refused
+    let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(999, DENOM));
+    assert!(matches!(err(r), ContractError::WrongPayment { .. }));
+    let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM)).unwrap();
+    assert!(r.events.iter().any(|ev| ev.attributes.iter().any(|x| x.key == "test_only")));
+    // 1000 * 30/48 = 625, 1000 * 18/48 = 375
+    assert_eq!(bal(&e, "wit1") - b_w1, 625);
+    assert_eq!(bal(&e, "tst1") - b_t1, 375);
+    assert_eq!(bal(&e, "creator") - b_cr, 0);
+    assert_eq!(b_buyer - bal(&e, "buyer"), 1000);
+    let l: LicenseResponse = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::License { event_id: 1, buyer: "buyer".into() }).unwrap();
+    assert_eq!(l.test_only_included, Some(true));
+    // only once per buyer
+    let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
+    assert!(matches!(err(r), ContractError::AlreadyLicensed { .. }));
+    // contract holds nothing afterwards
+    assert_eq!(e.app.wrap().query_balance(e.c.to_string(), DENOM).unwrap().amount.u128(), 0);
+}
+
+#[test]
+fn dust_goes_to_creator_and_empty_event_cannot_be_licensed() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 100, 0);
+    let r = e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(100, DENOM));
+    assert!(matches!(err(r), ContractError::Invalid { .. }));
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO")); // 30
+    e.table.borrow_mut().insert("wit2".into(), did("2611010000005", "KYC_LEVEL_ONE")); // 18
+    e.table.borrow_mut().insert("wit3".into(), did("2611270190602", "KYC_LEVEL_ONE")); // 15
+    for w in ["wit1", "wit2", "wit3"] {
+        submit(&mut e, w, 0, "wsqq", 0).unwrap();
+    }
+    let cr = bal(&e, "creator");
+    e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(100, DENOM)).unwrap();
+    // 100*30/63=47, 100*18/63=28, 100*15/63=23 -> 98, dust 2
+    assert_eq!(bal(&e, "creator") - cr, 2);
+}
+
+#[test]
+fn deposit_forfeit_on_violation_and_refund_for_valid() {
+    let mut e = setup(500, vec![]);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    e.table.borrow_mut().insert("wit2".into(), did("2611010000005", "KYC_LEVEL_ONE"));
+    // wrong deposit
+    assert!(matches!(err(submit(&mut e, "wit1", 0, "wsqq", 0)), ContractError::WrongDeposit { .. }));
+    // geocell outside the event: forfeited, not scored
+    submit(&mut e, "wit2", 0, "u4pr", 500).unwrap();
+    let s = score(&e);
+    assert_eq!(s.combined.witnesses, 0);
+    let w: WitnessesResponse = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Witnesses { event_id: 1 }).unwrap();
+    assert_eq!(w.commits[0].status, CommitStatus::Forfeited);
+    assert_eq!(w.commits[0].violation.as_deref(), Some("geocell_outside_event"));
+    // valid witness
+    submit(&mut e, "wit1", 0, "wsqq", 500).unwrap();
+    // payment 1000 + forfeited 500 goes to the single valid witness
+    let b = bal(&e, "wit1");
+    e.app.execute_contract(a("buyer"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM)).unwrap();
+    assert_eq!(bal(&e, "wit1") - b, 1500);
+    // deposit claim only after the window
+    let r = e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]);
+    assert!(matches!(err(r), ContractError::WindowNotEnded {}));
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 7200));
+    let b = bal(&e, "wit1");
+    e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]).unwrap();
+    assert_eq!(bal(&e, "wit1") - b, 500);
+    let r = e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]);
+    assert!(matches!(err(r), ContractError::NothingToClaim {}));
+    // forfeited witness cannot claim
+    let r = e.app.execute_contract(a("wit2"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]);
+    assert!(matches!(err(r), ContractError::NothingToClaim {}));
+    assert_eq!(e.app.wrap().query_balance(e.c.to_string(), DENOM).unwrap().amount.u128(), 0);
+}
+
+#[test]
+fn outside_window_is_violation() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 0, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 7200));
+    assert!(matches!(err(submit(&mut e, "wit1", 0, "wsqq", 0)), ContractError::Violation { .. }));
+}
+
+#[test]
+fn input_validation() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 0, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    let bad = |e: &mut Env, sha: &str, b: u16| {
+        e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::SubmitWitness { event_id: 1, photo_sha256: sha.into(), geocell: "wsqq".into(), bearing_deg: b, pitch_deg: 0 }, &[])
+    };
+    assert!(matches!(err(bad(&mut e, "ABC", 0)), ContractError::Invalid { .. }));
+    assert!(matches!(err(bad(&mut e, SHA, 360)), ContractError::Invalid { .. }));
+}

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run a command in rust:1-slim-bookworm with this folder mounted at /src. Own volumes (hw-*) so other agents' caches are untouched.
+# Usage: ./docker.sh "cargo test"
+HERE="$(cd "$(dirname "$0")" && pwd -W 2>/dev/null || pwd)"
+KEYARGS=""
+if [ -n "$KEYS" ]; then KEYARGS="-v $KEYS:/keys.json:ro"; fi
+MSYS_NO_PATHCONV=1 docker run --rm -i --name "${CONTAINER_NAME:-hw-build}" \
+  -v "$HERE:/src" -v hw-target:/src/contract/target -v hw-cargo-registry:/usr/local/cargo/registry \
+  $KEYARGS -w /src/contract rust:1-slim-bookworm sh -c "$*"
