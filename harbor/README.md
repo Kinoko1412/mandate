@@ -12,7 +12,7 @@ Repository: https://github.com/Kinoko1412/mandate (private; reviewer access is g
 
 ## Reviewer 5-minute path
 
-Prerequisites (not repeated below): Docker with BuildKit (Docker Desktop or Engine 23 or newer; verified with 29.x), network access to crates.io and Docker Hub during the first build, about 2 GB free disk and 2 GB RAM, Git. Python 3.9+ is only needed for the optional verify script in [me-mcp/QUICKSTART.md](me-mcp/QUICKSTART.md). Commands use a POSIX shell (Git Bash on Windows, macOS, Linux); a PowerShell variant is given where it differs. Measured cold times on a Windows laptop with Docker Desktop and `rust:1-slim-bookworm` already pulled: step 2 about 45 s, step 3 about 85 s, image build in the QUICKSTART about 3 min. Add a few minutes for the first image pull on a slow connection.
+Prerequisites (not repeated below): Docker with BuildKit (Docker Desktop or Engine 23 or newer; verified with 29.x), network access to crates.io and Docker Hub during the first build, about 2 GB free disk and 2 GB RAM, Git. Python 3.9+ is only needed for the optional verify script in [me-mcp/QUICKSTART.md](me-mcp/QUICKSTART.md). Commands use a POSIX shell (Git Bash on Windows, macOS, Linux); a PowerShell variant is given where it differs. Measured cold times on a Windows laptop with Docker Desktop and `rust:1-slim-bookworm` already pulled: step 2 about 45 s, step 3 about 85 s, image build in the QUICKSTART about 3 min. Add a few minutes for the first image pull on a slow connection. Tested on Windows 11 (Git Bash and PowerShell, Docker Desktop); the Linux/macOS commands are written the same way but are untested.
 
 1. Clone and enter the branch (access is granted on submission):
    ```sh

@@ -28,6 +28,7 @@ What `lint_contract` checks (details in `harbor/README.md`; a clean run is not a
 - Docker with BuildKit: Docker Desktop, or Docker Engine 23 or newer (the Dockerfile uses `RUN --mount=type=cache`; verified with Docker 29.x). About 2 GB free disk for the build, 2 GB RAM.
 - Network access to Docker Hub and crates.io during the first build (the tool itself, `lint_contract`, runs offline).
 - Git. On Windows use Git Bash or PowerShell; Python is started as `python` (on Windows the `py` launcher also works; `python3` usually does not exist).
+- Tested on Windows 11 (Git Bash and PowerShell, Docker Desktop); the Linux/macOS commands are written the same way but are untested.
 - The source (private repo; reviewer access is granted on submission):
 
   ```sh
