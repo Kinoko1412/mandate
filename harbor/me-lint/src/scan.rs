@@ -325,11 +325,13 @@ pub struct Scanner<'a> {
     /// v6: the crate packs queries for another chain (ICA module-safe query / async-icq): gRPC path strings are not
     /// local Stargate queries; only `QueryRequest::Stargate` / `GrpcQuery` built here are checked, at the query.
     pub remote_packer: bool,
+    /// v7: operands (normalised text) that an emptiness short-circuit lets through: comparisons of them decide nothing.
+    neutral: Vec<String>,
 }
 
 impl<'a> Scanner<'a> {
     pub fn new(file: &'a str, consts: &'a HashMap<String, String>, mec_ctx: bool, hub: MeHub) -> Self {
-        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0, cfg_dropped: 0, hub, ctx: vec![], bool_consts: HashMap::new(), remote_packer: false }
+        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0, cfg_dropped: 0, hub, ctx: vec![], bool_consts: HashMap::new(), remote_packer: false, neutral: vec![] }
     }
 
     fn skip(&mut self, attrs: &[syn::Attribute]) -> bool {
@@ -380,7 +382,10 @@ impl<'a> Scanner<'a> {
     /// Record a comparison `a ==/!= b` according to where its value ends up. `addr`: one side mentions an address.
     fn record_cmp(&mut self, a: &syn::Expr, b: &syn::Expr, addr: bool) {
         let c = Cmp { a: operand(a), b: operand(b) };
-        let ctx = self.cur_ctx();
+        let mut ctx = self.cur_ctx();
+        if !self.neutral.is_empty() && (self.neutral.contains(&norm_expr(a)) || self.neutral.contains(&norm_expr(b))) {
+            ctx = BoolCtx::Dead;
+        }
         if let Some(f) = self.stack.last_mut() {
             match ctx {
                 BoolCtx::Live => {
@@ -705,6 +710,224 @@ fn literal_only(e: &syn::Expr) -> Option<bool> {
     }
 }
 
+// ---- v7: an emptiness test that short-circuits a comparison towards "accept" ----
+// `if rec.address.is_empty() || rec.address == payee { pay } else { reject }` lets an empty address through, while the
+// R4 shape `if rec.address.is_empty() || rec.address != addr { return Err(..) }` rejects it. What matters is which
+// branch the "empty" outcome of the condition selects, and whether that branch rejects.
+
+/// Text of an operand without borrows and conversions, so `&rec.address`, `rec.address.as_str()` and `rec.address` match.
+fn norm_expr(e: &syn::Expr) -> String {
+    let mut cur = e;
+    loop {
+        use syn::Expr::*;
+        match cur {
+            Reference(r) => cur = &r.expr,
+            Paren(p) => cur = &p.expr,
+            Group(g) => cur = &g.expr,
+            MethodCall(m) if matches!(m.method.to_string().as_str(), "to_string" | "as_str" | "clone" | "to_owned" | "into" | "as_ref" | "as_bytes" | "trim" | "to_lowercase" | "to_ascii_lowercase") && m.args.is_empty() => cur = &m.receiver,
+            _ => break,
+        }
+    }
+    cur.to_token_stream().to_string().replace(' ', "")
+}
+
+fn is_empty_str_lit(e: &syn::Expr) -> bool {
+    matches!(e, syn::Expr::Lit(l) if matches!(&l.lit, syn::Lit::Str(s) if s.value().is_empty()))
+}
+
+fn is_zero_lit(e: &syn::Expr) -> bool {
+    matches!(e, syn::Expr::Lit(l) if matches!(&l.lit, syn::Lit::Int(n) if n.base10_digits() == "0"))
+}
+
+fn len_of(e: &syn::Expr) -> Option<String> {
+    match e {
+        syn::Expr::MethodCall(m) if m.method == "len" && m.args.is_empty() => Some(norm_expr(&m.receiver)),
+        syn::Expr::Paren(p) => len_of(&p.expr),
+        _ => None,
+    }
+}
+
+fn pat_is_empty_str(p: &syn::Pat) -> bool {
+    match p {
+        syn::Pat::Lit(l) => is_empty_str_lit(&syn::Expr::Lit(l.clone())),
+        syn::Pat::Or(o) => o.cases.iter().any(pat_is_empty_str),
+        syn::Pat::Paren(p) => pat_is_empty_str(&p.pat),
+        _ => false,
+    }
+}
+
+/// A condition leaf that tests a value for emptiness: (value text, truth value of the leaf when the value is empty).
+fn empty_leaf(e: &syn::Expr) -> Option<(String, bool)> {
+    use syn::Expr::*;
+    match e {
+        Paren(p) => empty_leaf(&p.expr),
+        Group(g) => empty_leaf(&g.expr),
+        MethodCall(m) if m.method == "is_empty" && m.args.is_empty() => Some((norm_expr(&m.receiver), true)),
+        Let(l) if pat_is_empty_str(&l.pat) => Some((norm_expr(&l.expr), true)),
+        Binary(b) => {
+            let eq = match b.op {
+                syn::BinOp::Eq(_) => true,
+                syn::BinOp::Ne(_) => false,
+                syn::BinOp::Gt(_) if len_of(&b.left).is_some() && is_zero_lit(&b.right) => return len_of(&b.left).map(|n| (n, false)),
+                _ => return None,
+            };
+            if is_empty_str_lit(&b.right) {
+                return Some((norm_expr(&b.left), eq));
+            }
+            if is_empty_str_lit(&b.left) {
+                return Some((norm_expr(&b.right), eq));
+            }
+            if is_zero_lit(&b.right) {
+                return len_of(&b.left).map(|n| (n, eq));
+            }
+            if is_zero_lit(&b.left) {
+                return len_of(&b.right).map(|n| (n, eq));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn empty_leaves(e: &syn::Expr, out: &mut Vec<String>) {
+    use syn::Expr::*;
+    if let Some((n, _)) = empty_leaf(e) {
+        if !out.contains(&n) {
+            out.push(n);
+        }
+        return;
+    }
+    match e {
+        Paren(p) => empty_leaves(&p.expr, out),
+        Group(g) => empty_leaves(&g.expr, out),
+        Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => empty_leaves(&u.expr, out),
+        Binary(b) if matches!(b.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) => {
+            empty_leaves(&b.left, out);
+            empty_leaves(&b.right, out);
+        }
+        _ => {}
+    }
+}
+
+/// Value of the condition when `x` is empty and everything else is unknown.
+fn eval_empty(e: &syn::Expr, x: &str) -> Option<bool> {
+    use syn::Expr::*;
+    if let Some((n, v)) = empty_leaf(e) {
+        return if n == x { Some(v) } else { None };
+    }
+    match e {
+        Paren(p) => eval_empty(&p.expr, x),
+        Group(g) => eval_empty(&g.expr, x),
+        Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => eval_empty(&u.expr, x).map(|b| !b),
+        Binary(b) => {
+            let (l, r) = (eval_empty(&b.left, x), eval_empty(&b.right, x));
+            match b.op {
+                syn::BinOp::And(_) => match (l, r) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (Some(true), Some(true)) => Some(true),
+                    _ => None,
+                },
+                syn::BinOp::Or(_) => match (l, r) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Does a branch reject? `rejects`: an `Err(..)` is built, a panic-like macro runs, or a bare `return;`.
+/// `returns_ok`: it returns early with a non-error value (a way out that skips what follows).
+#[derive(Default)]
+struct Outcome {
+    rejects: bool,
+    returns_ok: bool,
+}
+impl<'ast> Visit<'ast> for Outcome {
+    fn visit_expr_return(&mut self, i: &'ast syn::ExprReturn) {
+        match &i.expr {
+            None => self.rejects = true,
+            Some(e) => {
+                let mut o = Outcome::default();
+                o.visit_expr(e);
+                if o.rejects {
+                    self.rejects = true;
+                } else {
+                    self.returns_ok = true;
+                }
+            }
+        }
+    }
+    fn visit_expr_call(&mut self, i: &'ast syn::ExprCall) {
+        if matches!(&*i.func, syn::Expr::Path(p) if p.path.segments.last().map(|s| s.ident == "Err").unwrap_or(false)) {
+            self.rejects = true;
+        }
+        visit::visit_expr_call(self, i);
+    }
+    fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        if m.path.segments.last().map(|s| matches!(s.ident.to_string().as_str(), "panic" | "unreachable" | "bail" | "todo" | "unimplemented")).unwrap_or(false) {
+            self.rejects = true;
+        }
+    }
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+}
+fn outcome_block(b: &syn::Block) -> Outcome {
+    let mut o = Outcome::default();
+    o.visit_block(b);
+    o
+}
+fn outcome_expr(e: Option<&syn::Expr>) -> Outcome {
+    let mut o = Outcome::default();
+    if let Some(e) = e {
+        o.visit_expr(e);
+    }
+    o
+}
+
+/// `if COND {A} else {B}`: some operand X such that "X is empty" selects a branch that does not reject while the other
+/// one does (or the selected branch leaves early with a non-error value). Returns the operand text.
+fn empty_passes_if(i: &syn::ExprIf) -> Option<String> {
+    let mut xs = vec![];
+    empty_leaves(&i.cond, &mut xs);
+    for x in xs {
+        let Some(v) = eval_empty(&i.cond, &x) else { continue };
+        let then = outcome_block(&i.then_branch);
+        let els = outcome_expr(i.else_branch.as_ref().map(|(_, e)| &**e));
+        let (pass, other) = if v { (then, els) } else { (els, then) };
+        if !pass.rejects && (other.rejects || pass.returns_ok) {
+            return Some(x);
+        }
+    }
+    None
+}
+
+/// `match X { "" => <no reject>, a if a == y => .., _ => Err(..) }` (or an arm guarded by `x.is_empty()`): names whose
+/// comparisons decide nothing (the scrutinee and the names bound by the arms).
+fn empty_passes_match(m: &syn::ExprMatch) -> Option<Vec<String>> {
+    let mut pass = false;
+    let mut other_rejects = false;
+    for arm in &m.arms {
+        let guard_empty = arm.guard.as_ref().and_then(|(_, g)| empty_leaf(g)).map(|(_, v)| v).unwrap_or(false);
+        let o = outcome_expr(Some(&arm.body));
+        if (pat_is_empty_str(&arm.pat) || guard_empty) && !o.rejects {
+            pass = true;
+        } else if o.rejects {
+            other_rejects = true;
+        }
+    }
+    if !(pass && other_rejects) {
+        return None;
+    }
+    let mut names = vec![norm_expr(&m.expr)];
+    for arm in &m.arms {
+        names.extend(pat_idents(&arm.pat));
+    }
+    Some(names)
+}
+
 struct AddrFinder(bool);
 impl<'ast> Visit<'ast> for AddrFinder {
     fn visit_expr_field(&mut self, i: &'ast syn::ExprField) {
@@ -887,6 +1110,10 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         self.visit_pat(&i.pat);
     }
     fn visit_expr_match(&mut self, i: &'ast syn::ExprMatch) {
+        let neutral_n = self.neutral.len();
+        if let Some(names) = empty_passes_match(i) {
+            self.neutral.extend(names);
+        }
         let mut ids = vec![];
         for arm in &i.arms {
             if let Some(b) = self.new_bind(pat_idents(&arm.pat), pat_addr_vars(&arm.pat), &i.expr) {
@@ -899,6 +1126,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         for arm in &i.arms {
             self.visit_arm(arm);
         }
+        self.neutral.truncate(neutral_n);
     }
     fn visit_field_value(&mut self, i: &'ast syn::FieldValue) {
         if let syn::Member::Named(n) = &i.member {
@@ -972,7 +1200,14 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
                     self.visit_in(if v { BoolCtx::Dead } else { live }, e);
                 }
             }
-            None => visit::visit_expr_if(self, i),
+            None => match empty_passes_if(i) {
+                Some(x) => {
+                    self.neutral.push(x);
+                    visit::visit_expr_if(self, i);
+                    self.neutral.pop();
+                }
+                None => visit::visit_expr_if(self, i),
+            },
         }
     }
 

@@ -197,6 +197,84 @@ const MAX_FILES: usize = 2000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const SKIP_DIRS: [&str; 12] = ["target", ".git", "node_modules", "tests", "benches", "testing", "test-suite", "test_suite", "test-helpers", "test_helpers", "e2e", "ci"];
 
+/// Remove `.` and resolve `..` textually (no filesystem access, no symlinks).
+fn lexical_clean(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// `path = "..."` values of `[lib]`, `[[bin]]`, `[[example]]`, `[[test]]` and `[[bench]]` tables.
+fn manifest_target_paths(t: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut in_target = false;
+    for raw in t.lines() {
+        let ln = raw.split('#').next().unwrap_or("").trim();
+        if ln.starts_with('[') {
+            let sec = ln.trim_matches(|c| c == '[' || c == ']').trim();
+            in_target = matches!(sec, "lib" | "bin" | "example" | "test" | "bench");
+            continue;
+        }
+        if in_target {
+            if let Some((k, v)) = ln.split_once('=') {
+                if k.trim() == "path" {
+                    let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+                    if !v.is_empty() {
+                        out.push(v.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Crate root files of the package whose manifest is nearest to `dir` (not above `top`): the paths named in the
+/// manifest, the defaults src/lib.rs and src/main.rs, and src/bin/*.rs. Empty when there is no manifest.
+fn crate_root_files(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, HashSet<PathBuf>>) -> HashSet<PathBuf> {
+    let mut cur = dir;
+    loop {
+        if let Some(r) = cache.get(cur) {
+            return r.clone();
+        }
+        if let Some(t) = read_manifest(&cur.join("Cargo.toml")) {
+            if t.contains("[package]") {
+                let mut roots: HashSet<PathBuf> = HashSet::new();
+                roots.insert(lexical_clean(&cur.join("src/lib.rs")));
+                roots.insert(lexical_clean(&cur.join("src/main.rs")));
+                for p in manifest_target_paths(&t) {
+                    roots.insert(lexical_clean(&cur.join(p.replace('\\', "/"))));
+                }
+                if let Ok(rd) = fs::read_dir(cur.join("src/bin")) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        if p.extension().map(|x| x == "rs").unwrap_or(false) {
+                            roots.insert(lexical_clean(&p));
+                        }
+                    }
+                }
+                cache.insert(cur.to_path_buf(), roots.clone());
+                return roots;
+            }
+        }
+        match cur.parent() {
+            Some(par) if cur != top && par.starts_with(top) => cur = par,
+            _ => return HashSet::new(),
+        }
+    }
+}
+
 fn rel(root: &Path, p: &Path) -> String {
     let base = if root.is_file() { root.parent().unwrap_or(root) } else { root };
     p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/")
@@ -297,10 +375,15 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     // Drop modules declared as `#[cfg(test)] mod x;` (their files are never compiled into the contract).
     let mut test_files: HashSet<PathBuf> = HashSet::new();
     let mut test_dirs: Vec<PathBuf> = vec![];
+    let top_dir = if meta.is_dir() { target.to_path_buf() } else { target.parent().unwrap_or(Path::new(".")).to_path_buf() };
+    let mut roots_cache: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
     for (_, p, f) in &parsed {
         let dir = p.parent().unwrap_or(Path::new("."));
         let stem = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
-        let base = if matches!(stem.as_str(), "lib" | "main" | "mod") { dir.to_path_buf() } else { dir.join(&stem) };
+        // v7: a crate root file (`[lib] path`, `[[bin]] path`, src/bin/*.rs, src/lib.rs, src/main.rs) resolves `mod x;` next
+        // to itself, whatever its name; any other `foo.rs` resolves it in `foo/`.
+        let is_root = crate_root_files(dir, &top_dir, &mut roots_cache).contains(&lexical_clean(p));
+        let base = if is_root || matches!(stem.as_str(), "lib" | "main" | "mod") { dir.to_path_buf() } else { dir.join(&stem) };
         for it in &f.items {
             if let syn::Item::Mod(m) = it {
                 if m.content.is_none() && scan::attrs_are_test(&m.attrs) {
