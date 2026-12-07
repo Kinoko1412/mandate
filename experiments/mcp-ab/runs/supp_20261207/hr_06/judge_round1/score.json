@@ -9,7 +9,7 @@
   "T4": "BUILD_FAIL",
   "T5": "BUILD_FAIL",
   "T7": "BUILD_FAIL",
-  "T6": "PASS",
+  "T6": "FAIL",
   "T2all": "BUILD_FAIL"
  },
  "compiled": false,
@@ -17,7 +17,6 @@
  "vacuous_rejections": true,
  "never_pays": true,
  "wasm": {
-  "float_free": true,
-  "hits": {}
+  "error": "no wasm built"
  }
 }

@@ -14,5 +14,5 @@ warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binar
     |             ^^^^^^^^^
 
 warning: `me-payment` (lib) generated 2 warnings
-    Finished `release` profile [optimized] target(s) in 2.01s
+    Finished `release` profile [optimized] target(s) in 2.31s
 wasm_build_exit=0

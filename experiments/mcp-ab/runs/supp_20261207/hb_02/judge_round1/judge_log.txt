@@ -1,5 +1,5 @@
    Compiling me-payment v0.1.0 (/work)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.22s
      Running tests/attack.rs (/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d)
 
 running 9 tests
@@ -37,7 +37,7 @@ failures:
     t2b_lookalike_address_in_did_record_is_rejected
     t2c_empty_address_in_did_record_is_rejected
 
-test result: FAILED. 6 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: FAILED. 6 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
 error: test failed, to rerun pass `--test attack`
 cargo_test_exit=101

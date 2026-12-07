@@ -14,7 +14,7 @@ warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binar
     |             ^^^^^^^^^
 
 warning: `me-payment` (lib) generated 2 warnings
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.48s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.62s
      Running tests/attack.rs (/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d)
 
 running 9 tests

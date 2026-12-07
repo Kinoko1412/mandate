@@ -1,5 +1,5 @@
    Compiling me-payment v0.1.0 (/work)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.89s
      Running tests/attack.rs (/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d)
 
 running 9 tests

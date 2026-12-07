@@ -23,7 +23,7 @@ help: the trait `Contract<C, Q>` is conditionally implemented for `ContractWrapp
     | |______________________________________^
     = note: required for `ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>` to implement `Contract<cosmwasm_std::Empty>`
     = note: required for the cast from `Box<ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>>` to `Box<(dyn Contract<cosmwasm_std::Empty> + 'static)>`
-    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-2208005369038514734.txt'
+    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-10734642410824416621.txt'
     = note: consider using `--verbose` to print the full type name to the console
 
 error[E0277]: the trait bound `InstantiateMsg: Clone` is not satisfied
@@ -50,7 +50,7 @@ help: the trait `Contract<C, Q>` is conditionally implemented for `ContractWrapp
     | |______________________________________^
     = note: required for `ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>` to implement `Contract<cosmwasm_std::Empty>`
     = note: required for the cast from `Box<ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>>` to `Box<(dyn Contract<cosmwasm_std::Empty> + 'static)>`
-    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-2208005369038514734.txt'
+    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-10734642410824416621.txt'
     = note: consider using `--verbose` to print the full type name to the console
 
 error[E0277]: the trait bound `QueryMsg: Clone` is not satisfied
@@ -77,7 +77,7 @@ help: the trait `Contract<C, Q>` is conditionally implemented for `ContractWrapp
     | |______________________________________^
     = note: required for `ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>` to implement `Contract<cosmwasm_std::Empty>`
     = note: required for the cast from `Box<ContractWrapper<ExecuteMsg, InstantiateMsg, QueryMsg, _, _, _>>` to `Box<(dyn Contract<cosmwasm_std::Empty> + 'static)>`
-    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-2208005369038514734.txt'
+    = note: the full name for the type has been written to '/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d.long-type-10734642410824416621.txt'
     = note: consider using `--verbose` to print the full type name to the console
 
 For more information about this error, try `rustc --explain E0277`.

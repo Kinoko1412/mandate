@@ -1,5 +1,5 @@
    Compiling me-payment v0.1.0 (/work)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.81s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.03s
      Running tests/attack.rs (/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d)
 
 running 9 tests
@@ -17,18 +17,18 @@ failures:
 
 ---- t2_did_record_address_is_someone_else_is_rejected stdout ----
 
-thread 't2_did_record_address_is_someone_else_is_rejected' (259) panicked at tests/attack.rs:129:5:
+thread 't2_did_record_address_is_someone_else_is_rejected' (258) panicked at tests/attack.rs:129:5:
 release must be rejected but succeeded
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 ---- t2b_lookalike_address_in_did_record_is_rejected stdout ----
 
-thread 't2b_lookalike_address_in_did_record_is_rejected' (260) panicked at tests/attack.rs:129:5:
+thread 't2b_lookalike_address_in_did_record_is_rejected' (259) panicked at tests/attack.rs:129:5:
 release must be rejected but succeeded
 
 ---- t2c_empty_address_in_did_record_is_rejected stdout ----
 
-thread 't2c_empty_address_in_did_record_is_rejected' (261) panicked at tests/attack.rs:129:5:
+thread 't2c_empty_address_in_did_record_is_rejected' (260) panicked at tests/attack.rs:129:5:
 release must be rejected but succeeded
 
 
