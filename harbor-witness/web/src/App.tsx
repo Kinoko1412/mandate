@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { DIRECTORY, EVENTS, NOW, mk } from './data.ts';
+import { DIRECTORY, EVENTS, NOW, ONCHAIN_BUY_TX, TX_URL, mk } from './data.ts';
 import type { EventRec } from './data.ts';
 import { score } from './scoring.ts';
 import type { Commit, Score } from './scoring.ts';
@@ -115,16 +115,17 @@ export function App() {
             return (
               <button class={'ev' + (e.id === sel ? ' on' : '')} onClick={() => setSel(e.id)}>
                 <b>{e.title}</b>
-                <span>cell {e.geocell} | {e.commits.length} commit(s) | score {s.total}</span>
+                <span>cell {e.geocell} | {e.commits.length} commit(s) | score {s.total}/{e.min_score}</span>
                 {e.commits.some((c) => c.test_only) && <em class="chip">TEST ONLY</em>}
                 {e.onchain && <em class="chip chain">on testnet</em>}
+                {e.simulated && <em class="chip sim">SIMULATED</em>}
               </button>
             );
           })}
         </aside>
         <section class="mid">
           <div class="card">
-            <h2>{ev.title}</h2>
+            <h2>{ev.title} {ev.simulated && <span class="chip sim">SIMULATED</span>}</h2>
             <p class="note">{ev.note}</p>
             <Radar ev={ev} />
             <div class="legend"><i class="r" /> real ME ID <i class="t" /> TEST ONLY (borrowed DID). Dot position = where the camera stood, line = viewing direction.</div>
@@ -151,7 +152,7 @@ export function App() {
         </section>
         <section class="right">
           <div class="card">
-            <h2>Independent corroboration score</h2>
+            <h2>Independent corroboration score {ev.simulated && <span class="chip sim">SIMULATED</span>}</h2>
             {sAll.total < ev.min_score ? <div class="uncorr">UNCORROBORATED<small>score {sAll.total} &lt; threshold {ev.min_score}</small></div> : <div class="corr">CORROBORATED<small>score {sAll.total} &gt;= threshold {ev.min_score}</small></div>}
             <Gauge label="Real witnesses" s={sReal} />
             {hasTest && <Gauge label="TEST ONLY witnesses" s={sTest} tag="TEST ONLY" />}
@@ -168,7 +169,13 @@ export function App() {
             {sAll.reasons.map((r) => <p class="reason">{r}</p>)}
             <p class="fine">* DID age is inferred from the first 6 digits (yymmdd) of the DID number. This is an issuer convention, not a protocol guarantee; a failed format check gives no bonus.</p>
           </div>
-          {ev.id === 1 && (() => { const a3 = events.find((e) => e.id === 3)!; const t = score(a3.commits).total; return <div class="card cmp"><h2>Compare with Act 3</h2><p>This clip: <b>{sAll.total}</b> / threshold {ev.min_score}: <b class="bad">UNCORROBORATED</b></p><p>Act 3, {a3.commits.length} independent witnesses: <b>{t}</b> / threshold {a3.min_score}: <b class="good">CORROBORATED</b></p></div>; })()}
+          {ev.id === 1 && (() => { const a3 = events.find((e) => e.id === 3)!; const t = score(a3.commits).total; return (
+            <div class="card cmp"><h2>Compare with Act 3 <span class="chip sim">SIMULATED</span></h2>
+              <p>This clip (simulated): <b>{sAll.total}</b> / {ev.min_score}: <b class="bad">UNCORROBORATED</b></p>
+              <p>Act 3 &middot; simulated {a3.commits.length} witnesses &middot; <b>{t}/{a3.min_score}</b>: <b class="good">CORROBORATED</b></p>
+              <p class="fine">On-chain run (testnet, code 74): 1 real + 2 TEST ONLY &rarr; <b>73/60</b>. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a>
+                <details><summary>full hash</summary><code class="hash">{ONCHAIN_BUY_TX}</code></details></p>
+            </div>); })()}
           <div class="card">
             <h2>License and payout</h2>
             <p>Price {ev.price} umec | min score {ev.min_score}</p>

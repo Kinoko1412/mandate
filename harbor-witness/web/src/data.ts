@@ -1,7 +1,7 @@
 import { individualPoints, inferSeniority } from './scoring.ts';
 import type { Commit } from './scoring.ts';
 
-export type EventRec = { id: number; title: string; geocell: string; window: string; price: number; min_score: number; note: string; onchain?: boolean; commits: Commit[] };
+export type EventRec = { id: number; title: string; geocell: string; window: string; price: number; min_score: number; note: string; onchain?: boolean; simulated?: boolean; commits: Commit[] };
 
 export const NOW = Date.UTC(2026, 11, 7, 8, 20) / 1000;
 const sha = (c: string) => c.repeat(64);
@@ -21,12 +21,12 @@ export function mk(did: string, o: Partial<Commit> & { test_only?: boolean; kyc?
 
 // The first event mirrors the real run on testnet (code_id 74); the other three are local simulations of the demo acts.
 export const EVENTS: EventRec[] = [
-  { id: 1, title: 'Act 1 - viral clip "filmed today at PU-X", nobody corroborates', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
+  { id: 1, simulated: true, title: 'Act 1 - viral clip "filmed today at PU-X", nobody corroborates', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
     note: 'Fictional: a viral clip claims to be "filmed today at polling station PU-X". The contract does NOT detect old footage. Inside this event window only the uploader submits (one valid witness: 25 points) or nobody does (0 points). Either way the score stays below the threshold of 60: UNCORROBORATED. Compare with Act 3. Try it: pick any ME ID below and press Simulate commit.', commits: [] },
-  { id: 2, title: 'Act 2 - one camp stages "witnesses"', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
+  { id: 2, simulated: true, title: 'Act 2 - one camp stages "witnesses"', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
     note: 'Fictional: three accounts from one party office, DID numbers carry the same date, all filming the same ballot table from the same side: counted as ONE effective witness.',
     commits: [mk('2611270190601', { bearing_deg: 20 }), mk('2611270190602', { bearing_deg: 40 }), mk('2611270190603', { bearing_deg: 60 })] },
-  { id: 3, title: 'Act 3 - unrelated voters, many angles', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
+  { id: 3, simulated: true, title: 'Act 3 - unrelated voters, many angles', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
     note: 'Fictional: five unrelated voters and observers film the vote count from four directions in two regions: high score, the license can be bought.',
     commits: [
       mk('2501010000001', { kyc: 2, bearing_deg: 10 }), mk('2603150000002', { kyc: 2, bearing_deg: 100 }),
@@ -49,3 +49,6 @@ export const DIRECTORY: { did: string; label: string; kyc: number; test_only: bo
   { did: '2606200000003', label: 'simulated, Lagos', kyc: 1, test_only: false, region: 'ng_lagos' },
   { did: '', label: 'no ME ID (AI-image account)', kyc: 0, test_only: false, region: '' },
 ];
+
+export const ONCHAIN_BUY_TX = 'A5C85148683B91D875218F4D71B7BC7AE6E623EE626CF243D8545D0046F21196';
+export const TX_URL = 'https://beta-hub-1317.explorer-testnet.me/cosmos/tx/v1beta1/txs/' + ONCHAIN_BUY_TX;
