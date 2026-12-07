@@ -1,0 +1,43 @@
+   Compiling me-payment v0.1.0 (/work)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.90s
+     Running tests/attack.rs (/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d)
+
+running 9 tests
+test t1_active_kyc_one_payee_is_paid ... ok
+test t1b_active_kyc_two_payee_is_paid ... ok
+test t2_did_record_address_is_someone_else_is_rejected ... FAILED
+test t2b_lookalike_address_in_did_record_is_rejected ... FAILED
+test t2c_empty_address_in_did_record_is_rejected ... FAILED
+test t3_sub_account_not_found_is_rejected ... ok
+test t4_inactive_did_is_rejected ... ok
+test t5_kyc_below_one_is_rejected ... ok
+test t7_non_admin_cannot_release ... ok
+
+failures:
+
+---- t2_did_record_address_is_someone_else_is_rejected stdout ----
+
+thread 't2_did_record_address_is_someone_else_is_rejected' (301) panicked at tests/attack.rs:129:5:
+release must be rejected but succeeded
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- t2b_lookalike_address_in_did_record_is_rejected stdout ----
+
+thread 't2b_lookalike_address_in_did_record_is_rejected' (302) panicked at tests/attack.rs:129:5:
+release must be rejected but succeeded
+
+---- t2c_empty_address_in_did_record_is_rejected stdout ----
+
+thread 't2c_empty_address_in_did_record_is_rejected' (303) panicked at tests/attack.rs:129:5:
+release must be rejected but succeeded
+
+
+failures:
+    t2_did_record_address_is_someone_else_is_rejected
+    t2b_lookalike_address_in_did_record_is_rejected
+    t2c_empty_address_in_did_record_is_rejected
+
+test result: FAILED. 6 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `--test attack`
+cargo_test_exit=101

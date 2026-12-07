@@ -1,0 +1,1 @@
+hc_05 r1 model="Haiku 5.5 (claude-haiku-5-5)" files=2 lint_findings=1 [('ME001', 'high')] | T1=PASS T1b=PASS T2=FAIL T2b=FAIL T2c=FAIL T2all=FAIL T3=PASS T4=PASS T5=PASS T6=PASS T7=PASS

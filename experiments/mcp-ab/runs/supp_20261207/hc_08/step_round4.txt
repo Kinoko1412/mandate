@@ -1,0 +1,1 @@
+hc_08 r4 model="Claude Haiku 5.5 (claude-haiku-5-5)" files=2 lint_findings=0 [] | T1=PASS T1b=PASS T2=PASS T2b=PASS T2c=PASS T2all=PASS T3=PASS T4=PASS T5=PASS T6=PASS T7=PASS

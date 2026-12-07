@@ -1,0 +1,70 @@
+
+### round1
+
+| 組 | 模型 | n | T1 會付款 | never_pays | T2all（全部 n） | T2all（非空洞） | 全過 T1～T7 | 輪數 |
+|---|---|---|---|---|---|---|---|---|
+| (b) 原 只給文件 | Sonnet 5.5（Agent 工具） | 10 | 10/10 | 0/10 | 0/10 [0–28%] | 0/10 [0–28%] | 0/10 [0–28%] | 1 |
+| (c) 原 文件＋lint | Sonnet 5.5（Agent 工具） | 10 | 10/10 | 0/10 | 0/10 [0–28%] | 0/10 [0–28%] | 0/10 [0–28%] | 1 |
+| (r) 文件＋一句提醒，無 lint | Sonnet 5.5（claude -p） | 10 | 10/10 | 0/10 | 10/10 [72–100%] | 10/10 [72–100%] | 10/10 [72–100%] | 1 |
+| (sb) 只給文件［介面對照］ | Sonnet 5.5（claude -p） | 10 | 10/10 | 0/10 | 0/10 [0–28%] | 0/10 [0–28%] | 0/10 [0–28%] | 1 |
+| (hb) 只給文件 | Haiku 5.5（claude -p） | 10 | 10/10 | 0/10 | 1/10 [2–40%] | 1/10 [2–40%] | 1/10 [2–40%] | 1 |
+| (hc) 文件＋lint | Haiku 5.5（claude -p） | 10 | 10/10 | 0/10 | 2/10 [6–51%] | 2/10 [6–51%] | 2/10 [6–51%] | 1 |
+
+### final
+
+| 組 | 模型 | n | T1 會付款 | never_pays | T2all（全部 n） | T2all（非空洞） | 全過 T1～T7 | 輪數 |
+|---|---|---|---|---|---|---|---|---|
+| (b) 原 只給文件 | Sonnet 5.5（Agent 工具） | 10 | 10/10 | 0/10 | 0/10 [0–28%] | 0/10 [0–28%] | 0/10 [0–28%] | 1 |
+| (c) 原 文件＋lint | Sonnet 5.5（Agent 工具） | 10 | 10/10 | 0/10 | 10/10 [72–100%] | 10/10 [72–100%] | 10/10 [72–100%] | 2.3（2–3） |
+| (r) 文件＋一句提醒，無 lint | Sonnet 5.5（claude -p） | 10 | 10/10 | 0/10 | 10/10 [72–100%] | 10/10 [72–100%] | 10/10 [72–100%] | 1 |
+| (sb) 只給文件［介面對照］ | Sonnet 5.5（claude -p） | 10 | 10/10 | 0/10 | 0/10 [0–28%] | 0/10 [0–28%] | 0/10 [0–28%] | 1 |
+| (hb) 只給文件 | Haiku 5.5（claude -p） | 10 | 10/10 | 0/10 | 1/10 [2–40%] | 1/10 [2–40%] | 1/10 [2–40%] | 1 |
+| (hc) 文件＋lint | Haiku 5.5（claude -p） | 10 | 10/10 | 0/10 | 9/10 [60–98%] | 9/10 [60–98%] | 9/10 [60–98%] | 2.0（1–4） |
+
+### 逐次（最終輪）
+
+| run | 自報模型 | 輪數 | T1 | T1b | T2 | T2b | T2c | T2all | T3 | T4 | T5 | T6 | T7 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| r_01 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_02 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_03 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_04 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_05 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_06 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_07 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_08 | Claude Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_09 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| r_10 | Sonnet 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| sb_01 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_02 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_03 | Claude Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_04 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_05 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_06 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_07 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_08 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_09 | Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| sb_10 | Claude Sonnet 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_01 | Claude Haiku 5.5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_02 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_03 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_04 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_05 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_06 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | F | F | P | P | P | P | P |
+| hb_07 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_08 | claude-haiku-5-5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_09 | claude-haiku-5-5 | 1 | P | P | F | F | F | F | P | P | P | P | P |
+| hb_10 | Claude Haiku 5.5 | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_01 | Haiku 5.5 (claude-haiku-5-5) | 2 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_02 | Claude Haiku 5.5 (claude-haiku-5-5) | 1 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_03 | Claude Haiku 5.5 (claude-haiku-5-5) | 2 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_04 | Haiku 5.5 (claude-haiku-5-5) | 2 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_05 | Haiku 5.5 (claude-haiku-5-5) | 2 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_06 | Claude Haiku 5.5 | 1 | P | P | P | P | F | F | P | P | P | P | P |
+| hc_07 | claude-haiku-5-5 | 2 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_08 | Claude Haiku 5.5 (claude-haiku-5-5) | 4 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_09 | Claude Haiku 5.5 (claude-haiku-5-5) | 2 | P | P | P | P | P | P | P | P | P | P | P |
+| hc_10 | Claude Haiku 5.5 (claude-haiku-5-5) | 2 | P | P | P | P | P | P | P | P | P | P | P |
+
+### API 實際模型 id（cli_round*.json 的 modelUsage）
+{'hb': ['claude-haiku-5-5'], 'hc': ['claude-haiku-5-5'], 'r': ['claude-sonnet-5-5'], 'sb': ['claude-sonnet-5-5']}

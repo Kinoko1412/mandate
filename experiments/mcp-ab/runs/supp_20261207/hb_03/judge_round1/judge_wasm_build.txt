@@ -1,0 +1,18 @@
+   Compiling me-payment v0.1.0 (/work)
+warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binary instead
+ --> src/contract.rs:2:29
+  |
+2 |     entry_point, from_json, to_binary, to_json_vec, BankMsg, Binary, Coin, ContractResult, Deps,
+  |                             ^^^^^^^^^
+  |
+  = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binary instead
+   --> src/contract.rs:232:32
+    |
+232 |         QueryMsg::Config {} => to_binary(&CONFIG.load(deps.storage)?),
+    |                                ^^^^^^^^^
+
+warning: `me-payment` (lib) generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 1.91s
+wasm_build_exit=0

@@ -1,0 +1,1 @@
+Remember: after querying the DID, compare the `address` in the returned record with the payee address you queried, and reject the payment if they differ.

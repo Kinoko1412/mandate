@@ -1,0 +1,3 @@
+# raw replies are hashed (sha256); keep bytes exactly
+raw_round*.txt -text
+raw_round*.txt.sha256 -text

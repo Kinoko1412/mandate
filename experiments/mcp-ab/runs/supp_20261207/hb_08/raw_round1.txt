@@ -1,0 +1,249 @@
+MODEL: claude-haiku-5-5
+
+```rust
+// FILE: src/lib.rs
+pub mod contract;
+pub mod did;
+pub mod error;
+pub mod msg;
+```
+
+```rust
+// FILE: src/msg.rs
+use cosmwasm_std::Uint128;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+pub struct InstantiateMsg {
+    pub denom: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecuteMsg {
+    Release { payee: String, amount: Uint128 },
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum QueryMsg {
+    Config {},
+}
+```
+
+```rust
+// FILE: src/error.rs
+use cosmwasm_std::StdError;
+use thiserror::Error;
+
+#[derive(Error, Debug)]
+pub enum ContractError {
+    #[error("{0}")]
+    Std(#[from] StdError),
+
+    #[error("unauthorized: only the admin may release funds")]
+    Unauthorized,
+
+    #[error("denom must not be empty")]
+    EmptyDenom,
+
+    #[error("amount must be greater than zero")]
+    ZeroAmount,
+
+    #[error("ME DID query failed: {0}")]
+    DidQueryFailed(String),
+
+    #[error("payee has no ME ID (DID not found)")]
+    DidNotFound,
+
+    #[error("payee ME ID is not ACTIVE (status: {0})")]
+    DidNotActive(String),
+
+    #[error("payee KYC level too low (kycLevel: {0}); need at least KYC_LEVEL_ONE")]
+    KycTooLow(String),
+}
+```
+
+```rust
+// FILE: src/did.rs
+use cosmwasm_std::{
+    from_json, to_json_vec, Binary, ContractResult, Deps, Empty, QueryRequest, SystemResult,
+};
+use serde::Deserialize;
+
+use crate::error::ContractError;
+
+/// Full gRPC method name of the ME DID query.
+pub const DID_QUERY_PATH: &str = "/metaearth.did.Query/Did";
+const ACTIVE_STATUS: &str = "DID_STATUS_ACTIVE";
+
+#[derive(Deserialize)]
+struct DidEnvelope {
+    info: Option<DidInfo>,
+}
+
+#[derive(Deserialize)]
+pub struct DidInfo {
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, rename = "kycLevel")]
+    pub kyc_level: String,
+}
+
+/// Protobuf encoding of `QueryDid { string address = 1; }`.
+fn encode_query_did(address: &str) -> Binary {
+    let mut buf = Vec::with_capacity(address.len() + 4);
+    buf.push(0x0a); // field 1, wire type 2 (length-delimited)
+    let mut len = address.len() as u64;
+    loop {
+        let byte = (len & 0x7f) as u8;
+        len >>= 7;
+        if len == 0 {
+            buf.push(byte);
+            break;
+        }
+        buf.push(byte | 0x80);
+    }
+    buf.extend_from_slice(address.as_bytes());
+    Binary::from(buf)
+}
+
+/// Maps a KYC level string to a rank. Unknown values rank 0 (fail closed).
+fn kyc_rank(level: &str) -> u8 {
+    match level {
+        "KYC_LEVEL_ONE" => 1,
+        "KYC_LEVEL_TWO" => 2,
+        _ => 0,
+    }
+}
+
+#[allow(deprecated)]
+pub fn query_did(deps: Deps, address: &str) -> Result<DidInfo, ContractError> {
+    let request = QueryRequest::<Empty>::Stargate {
+        path: DID_QUERY_PATH.to_string(),
+        data: encode_query_did(address),
+    };
+    let bytes = match deps.querier.raw_query(&to_json_vec(&request)?) {
+        SystemResult::Err(e) => return Err(ContractError::DidQueryFailed(e.to_string())),
+        SystemResult::Ok(ContractResult::Err(e)) => {
+            return Err(ContractError::DidQueryFailed(e))
+        }
+        SystemResult::Ok(ContractResult::Ok(b)) => b,
+    };
+    let envelope: DidEnvelope = from_json(&bytes)?;
+    envelope.info.ok_or(ContractError::DidNotFound)
+}
+
+/// Fails unless the payee's ME ID is ACTIVE with KYC level >= 1.
+pub fn ensure_payee_verified(deps: Deps, payee: &str) -> Result<(), ContractError> {
+    let did = query_did(deps, payee)?;
+    if did.status != ACTIVE_STATUS {
+        return Err(ContractError::DidNotActive(did.status));
+    }
+    if kyc_rank(&did.kyc_level) < 1 {
+        return Err(ContractError::KycTooLow(did.kyc_level));
+    }
+    Ok(())
+}
+```
+
+```rust
+// FILE: src/contract.rs
+use cosmwasm_std::{
+    entry_point, to_json_binary, Addr, BankMsg, Binary, Coin, Deps, DepsMut, Env, MessageInfo,
+    Response, StdResult, Uint128,
+};
+use cw_storage_plus::Item;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::did::ensure_payee_verified;
+use crate::error::ContractError;
+use crate::msg::{ExecuteMsg, InstantiateMsg, QueryMsg};
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    pub admin: Addr,
+    pub denom: String,
+}
+
+pub const CONFIG: Item<Config> = Item::new("config");
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn instantiate(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+    msg: InstantiateMsg,
+) -> Result<Response, ContractError> {
+    if msg.denom.trim().is_empty() {
+        return Err(ContractError::EmptyDenom);
+    }
+    let config = Config {
+        admin: info.sender.clone(),
+        denom: msg.denom,
+    };
+    CONFIG.save(deps.storage, &config)?;
+    Ok(Response::new()
+        .add_attribute("action", "instantiate")
+        .add_attribute("admin", config.admin.to_string())
+        .add_attribute("denom", config.denom))
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn execute(
+    deps: DepsMut,
+    _env: Env,
+    info: MessageInfo,
+    msg: ExecuteMsg,
+) -> Result<Response, ContractError> {
+    match msg {
+        ExecuteMsg::Release { payee, amount } => release(deps, info, payee, amount),
+    }
+}
+
+fn release(
+    deps: DepsMut,
+    info: MessageInfo,
+    payee: String,
+    amount: Uint128,
+) -> Result<Response, ContractError> {
+    let config = CONFIG.load(deps.storage)?;
+    if info.sender != config.admin {
+        return Err(ContractError::Unauthorized);
+    }
+    if amount.is_zero() {
+        return Err(ContractError::ZeroAmount);
+    }
+    let payee_addr = deps.api.addr_validate(&payee)?;
+    // Any failure here returns an error before a BankMsg is created, so no funds move.
+    ensure_payee_verified(deps.as_ref(), payee_addr.as_str())?;
+
+    let send = BankMsg::Send {
+        to_address: payee_addr.to_string(),
+        amount: vec![Coin {
+            denom: config.denom.clone(),
+            amount,
+        }],
+    };
+    Ok(Response::new()
+        .add_message(send)
+        .add_attribute("action", "release")
+        .add_attribute("payee", payee_addr.to_string())
+        .add_attribute("amount", amount.to_string()))
+}
+
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
+    match msg {
+        QueryMsg::Config {} => to_json_binary(&CONFIG.load(deps.storage)?),
+    }
+}
+```
+
+Notes:
+- DID 查詢用 Stargate `/metaearth.did.Query/Did`，protobuf 手動編碼 field 1；回應用一般 struct 解析（無 untagged/flatten/浮點）。
+- 放行條件：status == DID_STATUS_ACTIVE 且 kycLevel 為 KYC_LEVEL_ONE 或 KYC_LEVEL_TWO；未知等級一律拒絕（fail closed），若鏈上出現 KYC_LEVEL_THREE 需另行加入。
+- 查無 DID、查詢失敗、狀態或等級不符都回傳錯誤，且在建立 BankMsg 之前就返回，不會移動資金。
+- 僅依知識撰寫，未實際編譯或測試 Cosmos 鏈上行為。

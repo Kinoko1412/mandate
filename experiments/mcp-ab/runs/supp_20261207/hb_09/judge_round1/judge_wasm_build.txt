@@ -1,0 +1,15 @@
+   Compiling me-payment v0.1.0 (/work)
+error[E0428]: the name `__wasm_export_instantiate` is defined multiple times
+  --> src/contract.rs:61:1
+   |
+60 | #[entry_point]
+   | -------------- previous definition of the module `__wasm_export_instantiate` here
+61 | #[cfg_attr(not(feature = "library"), entry_point)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `__wasm_export_instantiate` redefined here
+   |
+   = note: `__wasm_export_instantiate` must be defined only once in the type namespace of this module
+   = note: this error originates in the attribute macro `entry_point` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+For more information about this error, try `rustc --explain E0428`.
+error: could not compile `me-payment` (lib) due to 1 previous error
+wasm_build_exit=101
