@@ -1,6 +1,6 @@
 [package]
 name = "me-lint"
-version = "0.5.0"
+version = "0.6.0"
 edition.workspace = true
 description = "Static safety checker for CosmWasm contracts targeting Meta Earth (ME) chain quirks"
 

@@ -352,12 +352,21 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     for (_, _, f) in &parsed {
         collect_consts(f, &mut consts);
     }
+    let mut bool_named: HashMap<String, Option<bool>> = HashMap::new();
+    for (_, _, f) in &parsed {
+        scan::collect_bool_consts(f, &mut bool_named);
+    }
+    let bool_consts: HashMap<String, bool> = bool_named.into_iter().filter_map(|(k, v)| v.map(|b| (k, b))).collect();
+    // v6: crates (by manifest dir) that pack gRPC queries for another chain
+    let packer_crates: HashSet<String> = parsed.iter().filter(|(_, _, f)| scan::file_packs_remote_queries(f)).filter_map(|(n, _, _)| kinds.get(n).map(|k| k.rel.clone())).collect();
 
     let mut cfg_test_items = 0usize;
     let mut findings: Vec<Finding> = vec![];
     let mut facts: Vec<FnFacts> = vec![];
     for (name, _, f) in &parsed {
         let mut sc = Scanner::new(name, &consts, scan::file_mentions_mec(f), opts.me_hub);
+        sc.bool_consts = bool_consts.clone();
+        sc.remote_packer = kinds.get(name).map(|k| packer_crates.contains(&k.rel)).unwrap_or(false);
         sc.visit_file(f);
         let info = kinds.get(name).cloned().unwrap_or(CrateInfo { kind: CrateKind::Contract, testish: false, harness: false, rel: String::new(), name: String::new(), deps: vec![], offchain: false, linked_from: None });
         let lib = info.kind == CrateKind::Library;

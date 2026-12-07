@@ -99,12 +99,27 @@ pub enum BoolCtx {
 
 /// Constant value of a boolean expression made only of `true`/`false` literals, `!`, `&&`, `||` and parentheses.
 pub fn const_bool(e: &syn::Expr) -> Option<bool> {
+    const_bool_with(e, &HashMap::new())
+}
+
+/// Same, also resolving UPPER_CASE names of `const NAME: bool = <literal expr>;` (v6). Names defined with different
+/// values (e.g. under different cfgs) are not in `named` and stay unknown.
+pub fn const_bool_with(e: &syn::Expr, named: &HashMap<String, bool>) -> Option<bool> {
     use syn::Expr::*;
+    let const_bool = |x: &syn::Expr| const_bool_with(x, named);
     match e {
         Lit(l) => match &l.lit {
             syn::Lit::Bool(b) => Some(b.value),
             _ => None,
         },
+        Path(p) if p.qself.is_none() => {
+            let id = p.path.segments.last()?.ident.to_string();
+            if id.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+                named.get(&id).copied()
+            } else {
+                None
+            }
+        }
         Paren(p) => const_bool(&p.expr),
         Group(g) => const_bool(&g.expr),
         Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => const_bool(&u.expr).map(|b| !b),
@@ -305,11 +320,16 @@ pub struct Scanner<'a> {
     hub: MeHub,
     /// Where the boolean value of the expression being visited ends up (innermost last).
     ctx: Vec<BoolCtx>,
+    /// v6: `const NAME: bool = ..` values known across the target.
+    pub bool_consts: HashMap<String, bool>,
+    /// v6: the crate packs queries for another chain (ICA module-safe query / async-icq): gRPC path strings are not
+    /// local Stargate queries; only `QueryRequest::Stargate` / `GrpcQuery` built here are checked, at the query.
+    pub remote_packer: bool,
 }
 
 impl<'a> Scanner<'a> {
     pub fn new(file: &'a str, consts: &'a HashMap<String, String>, mec_ctx: bool, hub: MeHub) -> Self {
-        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0, cfg_dropped: 0, hub, ctx: vec![] }
+        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0, cfg_dropped: 0, hub, ctx: vec![], bool_consts: HashMap::new(), remote_packer: false }
     }
 
     fn skip(&mut self, attrs: &[syn::Attribute]) -> bool {
@@ -931,7 +951,18 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
     }
     fn visit_expr_if(&mut self, i: &'ast syn::ExprIf) {
         let live = self.consumer_ctx();
-        match const_bool(&i.cond) {
+        // v6: `if cmp {}` (and `else {}`) has no effect, so the condition decides nothing
+        let empty = |b: &syn::Block| b.stmts.is_empty();
+        let no_effect = empty(&i.then_branch)
+            && match &i.else_branch {
+                None => true,
+                Some((_, e)) => matches!(&**e, syn::Expr::Block(b) if empty(&b.block)),
+            };
+        if no_effect {
+            self.visit_in(BoolCtx::Dead, &i.cond);
+            return;
+        }
+        match const_bool_with(&i.cond, &self.bool_consts) {
             Some(v) => {
                 self.visit_expr(&i.cond);
                 self.ctx.push(if v { live.clone() } else { BoolCtx::Dead });
@@ -1007,7 +1038,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if matches!(i.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) {
             // `false && x` / `true || x`: x is never evaluated; `x && false` / `x || true`: x cannot change the result
             let and = matches!(i.op, syn::BinOp::And(_));
-            let decides = |e: &syn::Expr| const_bool(e) == Some(!and);
+            let decides = |e: &syn::Expr| const_bool_with(e, &self.bool_consts) == Some(!and);
             let cur = self.cur_ctx();
             let (dl, dr) = (decides(&i.right), decides(&i.left));
             self.visit_in(if dl { BoolCtx::Dead } else { cur.clone() }, &i.left);
@@ -1048,15 +1079,21 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
                 f.mentions_did_path = true;
             }
         }
-        if looks_like_grpc_path(&s) {
+        if looks_like_grpc_path(&s) && !self.remote_packer {
             self.check_path(i.span(), &s);
         }
     }
     fn visit_expr_struct(&mut self, i: &'ast syn::ExprStruct) {
         let last = i.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
-        if matches!(last.as_str(), "Stargate" | "GrpcQuery") {
+        // v6, cross-chain packer crates only: `HostAnswer::Stargate { path }` is not a query; a local query is
+        // `QueryRequest::Stargate`, a bare `Stargate`, or `GrpcQuery`.
+        let segs: Vec<String> = i.path.segments.iter().map(|s| s.ident.to_string()).collect();
+        let local_query = last == "GrpcQuery" || segs.len() == 1 || segs.get(segs.len().wrapping_sub(2)).map(|s| s == "QueryRequest").unwrap_or(false);
+        if matches!(last.as_str(), "Stargate" | "GrpcQuery") && (!self.remote_packer || local_query) {
             if let Some(f) = i.fields.iter().find(|f| matches!(&f.member, syn::Member::Named(n) if n == "path")) {
                 match self.eval_str(&f.expr) {
+                    // in a packer crate path literals are not checked where they are written, so check them here
+                    Some(s) if self.remote_packer && looks_like_grpc_path(&s) => self.check_path(syn::spanned::Spanned::span(&f.expr), &s),
                     None => self.push(
                         "ME002",
                         Severity::Medium,
@@ -1157,7 +1194,9 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         visit::visit_attribute(self, a);
     }
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
-        let c = self.consumer_ctx();
+        // v6: debug_assert* is compiled out of release (wasm) builds: what it compares checks nothing on chain
+        let debug = m.path.segments.last().map(|s| s.ident.to_string().starts_with("debug_assert")).unwrap_or(false);
+        let c = if debug { BoolCtx::Dead } else { self.consumer_ctx() };
         self.ctx.push(c);
         self.visit_macro_inner(m);
         self.ctx.pop();
@@ -1198,7 +1237,7 @@ impl<'a> Scanner<'a> {
                             f.mentions_did_path = true;
                         }
                     }
-                    if looks_like_grpc_path(&v) {
+                    if looks_like_grpc_path(&v) && !self.remote_packer {
                         self.check_path(t.span, &v);
                     }
                 }
@@ -1276,6 +1315,39 @@ pub fn collect_consts(file: &syn::File, into: &mut HashMap<String, String>) {
         fn visit_impl_item_const(&mut self, i: &'ast syn::ImplItemConst) {
             if let Some(s) = lit_str_value(&i.expr) {
                 self.0.insert(i.ident.to_string(), s);
+            }
+        }
+    }
+    C(into).visit_file(file);
+}
+
+/// v6: identifiers of cross-chain query packets (ICA module-safe queries, async-icq). A crate that names one of
+/// these packs gRPC paths for another chain to execute.
+pub const REMOTE_QUERY_TYPES: [&str; 5] = ["MsgModuleQuerySafe", "AbciQueryRequest", "InterchainQueryPacketData", "CosmosQuery", "RequestQuery"];
+
+pub fn file_packs_remote_queries(file: &syn::File) -> bool {
+    let mut toks = vec![];
+    flatten(file.to_token_stream(), &mut toks);
+    toks.iter().any(|t| t.is_ident && REMOTE_QUERY_TYPES.contains(&t.text.as_str()))
+}
+
+/// `const NAME: bool = <literal bool expr>;` outside test-only code. A name seen with two values is dropped.
+pub fn collect_bool_consts(file: &syn::File, into: &mut HashMap<String, Option<bool>>) {
+    struct C<'a>(&'a mut HashMap<String, Option<bool>>);
+    impl<'ast> Visit<'ast> for C<'_> {
+        fn visit_item_mod(&mut self, i: &'ast syn::ItemMod) {
+            if !attrs_are_test(&i.attrs) {
+                visit::visit_item_mod(self, i);
+            }
+        }
+        fn visit_item_const(&mut self, i: &'ast syn::ItemConst) {
+            if attrs_are_test(&i.attrs) || !matches!(&*i.ty, syn::Type::Path(p) if p.path.is_ident("bool")) {
+                return;
+            }
+            let v = const_bool(&i.expr);
+            let e = self.0.entry(i.ident.to_string()).or_insert(v);
+            if *e != v {
+                *e = None;
             }
         }
     }
