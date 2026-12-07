@@ -101,11 +101,20 @@ fn setup(deposit: u128, test_only: Vec<(&str, &str)>) -> Env {
     });
     app.update_block(|b| b.time = Timestamp::from_seconds(NOW));
     let id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    #[cfg(feature = "test-only-witness")]
     let subs = test_only.iter().map(|(w, d)| TestOnlySubject { witness: w.to_string(), did_address: d.to_string() }).collect();
+    #[cfg(not(feature = "test-only-witness"))]
+    assert!(test_only.is_empty(), "default build has no TEST ONLY slots");
     let res = app.instantiate_contract(
         id,
         a("owner"),
-        &InstantiateMsg { denom: DENOM.into(), min_kyc_level: 1, deposit: Uint128::new(deposit), test_only_subjects: subs },
+        &InstantiateMsg {
+            denom: DENOM.into(),
+            min_kyc_level: 1,
+            deposit: Uint128::new(deposit),
+            #[cfg(feature = "test-only-witness")]
+            test_only_subjects: subs,
+        },
         &[],
         "wq",
         None,
@@ -168,6 +177,7 @@ fn normal_witness_is_counted() {
     // points = 10 + 5 (kyc one) + 0 (10 days old) = 15 -> quality 15*2/3 = 10
     assert_eq!(s.real.quality_points, 10);
     assert_eq!(s.real.total, 25);
+    #[cfg(feature = "test-only-witness")]
     assert_eq!(s.test_only.total, 0);
     let w: WitnessesResponse = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Witnesses { event_id: 1 }).unwrap();
     assert_eq!(w.commits[0].issued_ymd_inferred.as_deref(), Some("261127"));
@@ -212,6 +222,7 @@ fn same_did_counts_once_per_event() {
     assert_eq!(score(&e).combined.witnesses, 1);
 }
 
+#[cfg(feature = "test-only-witness")]
 #[test]
 fn test_only_cap_and_separation() {
     // more than 3 slots refused at instantiate
@@ -311,6 +322,7 @@ fn bad_date_format_gets_no_seniority_bonus() {
     assert_eq!(w.commits[0].points, 15);
 }
 
+#[cfg(feature = "test-only-witness")]
 #[test]
 fn payment_split_by_points_with_test_only_flag() {
     let mut e = setup(0, vec![("tst1", "pub1")]);
@@ -448,6 +460,7 @@ fn adv_a_three_allies_crops_of_one_old_photo_are_not_blocked() {
 }
 
 /// (b1) the payer is a witness -> blocked.
+#[cfg(feature = "test-only-witness")]
 #[test]
 fn adv_b1_buyer_who_is_a_witness_is_rejected() {
     let mut e = setup(0, vec![("tst1", "pub1")]);
@@ -530,4 +543,136 @@ fn adv_duplicate_photo_across_dids() {
     e.table.borrow_mut().insert("wit2".into(), did("2603150000002", "KYC_LEVEL_TWO"));
     submit_sha(&mut e, "wit1", 0, "wsqq", 0, SHA).unwrap();
     assert!(matches!(err(submit_sha(&mut e, "wit2", 90, "wsqq", 0, SHA)), ContractError::DuplicatePhoto { .. }));
+}
+
+// ======================================================================================================
+// Default (production) build: no borrowed-DID slots exist at all.
+// ======================================================================================================
+
+/// What an old demo deployment script would send. Must be rejected at deserialization, not silently ignored.
+#[cfg(not(feature = "test-only-witness"))]
+#[derive(serde::Serialize)]
+struct LegacyInstantiate {
+    denom: String,
+    min_kyc_level: u8,
+    deposit: Uint128,
+    test_only_subjects: Vec<(String, String)>,
+}
+
+#[cfg(not(feature = "test-only-witness"))]
+#[test]
+fn prod_build_rejects_test_only_subjects() {
+    let table: Table = Rc::new(RefCell::new(HashMap::new()));
+    let mut app = AppBuilder::default().with_stargate(MockDid(table)).build(|_, _, _| {});
+    let id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    let legacy = LegacyInstantiate {
+        denom: DENOM.into(),
+        min_kyc_level: 1,
+        deposit: Uint128::zero(),
+        test_only_subjects: vec![("tst1".into(), "pub1".into())],
+    };
+    let r = app.instantiate_contract(id, a("owner"), &legacy, &[], "x", None);
+    let msg = format!("{:#}", r.unwrap_err());
+    assert!(msg.contains("unknown field") && msg.contains("test_only_subjects"), "got: {msg}");
+}
+
+/// In the default build the query responses carry no TEST ONLY fields, and a witness whose address has no ME ID is
+/// rejected even when a "slot" would have existed in the demo build.
+#[cfg(not(feature = "test-only-witness"))]
+#[test]
+fn prod_build_has_no_test_only_surface() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("pub1".into(), did("2603150000002", "KYC_LEVEL_TWO")); // a public DID someone else owns
+    // "tst1" would borrow pub1 in the demo build; here it is just an address without an ME ID
+    assert!(matches!(err(submit(&mut e, "tst1", 0, "wsqq", 0)), ContractError::NoMeId { .. }));
+    let cfg: serde_json_value::Value = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Config {}).unwrap();
+    let sc: serde_json_value::Value = e.app.wrap().query_wasm_smart(e.c.clone(), &QueryMsg::Score { event_id: 1 }).unwrap();
+    for v in [&cfg, &sc] {
+        let t = v.to_string();
+        assert!(!t.contains("test_only") && !t.contains("TEST ONLY"), "{t}");
+    }
+    // a real witness still works
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    assert_eq!(score(&e).combined.witnesses, 1);
+}
+
+#[cfg(not(feature = "test-only-witness"))]
+mod serde_json_value {
+    /// minimal untyped JSON holder: cosmwasm_std::Binary -> String so that we can grep for field names
+    pub struct Value(String);
+    impl Value {
+        pub fn to_string(&self) -> String {
+            self.0.clone()
+        }
+    }
+    impl<'de> serde::Deserialize<'de> for Value {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            // collect the whole struct as its field names + values via a map visitor of ignored values is overkill;
+            // use serde's content capture through serde_json-wasm-free path: Debug of IgnoredAny is useless,
+            // so deserialize into a generic tree.
+            let t = Tree::deserialize(d)?;
+            Ok(Value(t.0))
+        }
+    }
+    struct Tree(String);
+    impl<'de> serde::Deserialize<'de> for Tree {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> serde::de::Visitor<'de> for V {
+                type Value = Tree;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("any json")
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Tree, A::Error> {
+                    let mut out = String::from("{");
+                    while let Some(k) = m.next_key::<String>()? {
+                        let v: Tree = m.next_value()?;
+                        out.push_str(&format!("\"{k}\":{},", v.0));
+                    }
+                    out.push('}');
+                    Ok(Tree(out))
+                }
+                fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<Tree, A::Error> {
+                    let mut out = String::from("[");
+                    while let Some(v) = s.next_element::<Tree>()? {
+                        out.push_str(&format!("{},", v.0));
+                    }
+                    out.push(']');
+                    Ok(Tree(out))
+                }
+                fn visit_str<E>(self, v: &str) -> Result<Tree, E> {
+                    Ok(Tree(format!("\"{v}\"")))
+                }
+                fn visit_u64<E>(self, v: u64) -> Result<Tree, E> {
+                    Ok(Tree(v.to_string()))
+                }
+                fn visit_i64<E>(self, v: i64) -> Result<Tree, E> {
+                    Ok(Tree(v.to_string()))
+                }
+                fn visit_bool<E>(self, v: bool) -> Result<Tree, E> {
+                    Ok(Tree(v.to_string()))
+                }
+                fn visit_none<E>(self) -> Result<Tree, E> {
+                    Ok(Tree("null".into()))
+                }
+                fn visit_unit<E>(self) -> Result<Tree, E> {
+                    Ok(Tree("null".into()))
+                }
+            }
+            d.deserialize_any(V)
+        }
+    }
+}
+
+#[cfg(not(feature = "test-only-witness"))]
+#[test]
+fn prod_b1_buyer_who_is_a_witness_is_rejected() {
+    let mut e = setup(0, vec![]);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    submit(&mut e, "wit1", 0, "wsqq", 0).unwrap();
+    let r = e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
+    assert!(matches!(err(r), ContractError::BuyerIsWitness { .. }));
 }

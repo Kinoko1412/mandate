@@ -9,13 +9,16 @@ use crate::did::{kyc_level_num, query_did, status_is_active};
 use crate::error::ContractError;
 use crate::msg::{
     ConfigResponse, EventResponse, EventsResponse, ExecuteMsg, InstantiateMsg, LicenseResponse, QueryMsg, ScoreResponse,
-    TestOnlySubject, WitnessesResponse,
+    WitnessesResponse,
 };
+#[cfg(feature = "test-only-witness")]
+use crate::msg::TestOnlySubject;
 use crate::scoring::{individual_points, infer_seniority, score};
 use crate::state::{
-    Commit, CommitStatus, Config, Event, License, COMMITS, CONFIG, EVENTS, LICENSES, MAX_COMMITS_PER_EVENT, MAX_TEST_ONLY,
-    NEXT_EVENT_ID, PHOTOS, TEST_ONLY_NOTICE,
+    Commit, CommitStatus, Config, Event, License, COMMITS, CONFIG, EVENTS, LICENSES, MAX_COMMITS_PER_EVENT, NEXT_EVENT_ID, PHOTOS,
 };
+#[cfg(feature = "test-only-witness")]
+use crate::state::{MAX_TEST_ONLY, TEST_ONLY_NOTICE};
 
 const MAX_WINDOW_SECONDS: u64 = 7 * 86_400;
 
@@ -31,30 +34,44 @@ pub fn instantiate(deps: DepsMut, _env: Env, info: MessageInfo, msg: Instantiate
     if msg.min_kyc_level > 2 {
         return invalid("min_kyc_level must be 0..=2");
     }
-    if msg.test_only_subjects.len() > MAX_TEST_ONLY {
-        return Err(ContractError::TestOnly { msg: format!("at most {MAX_TEST_ONLY} test_only_subjects") });
-    }
-    let mut slots: Vec<TestOnlySubject> = vec![];
-    for s in &msg.test_only_subjects {
-        let w = deps.api.addr_validate(&s.witness)?;
-        let d = deps.api.addr_validate(&s.did_address)?;
-        if w == d {
-            return Err(ContractError::TestOnly { msg: "witness and did_address must differ (a borrowed DID)".into() });
+    #[cfg(feature = "test-only-witness")]
+    let slots = {
+        if msg.test_only_subjects.len() > MAX_TEST_ONLY {
+            return Err(ContractError::TestOnly { msg: format!("at most {MAX_TEST_ONLY} test_only_subjects") });
         }
-        if slots.iter().any(|x| x.witness == w.as_str() || x.did_address == d.as_str()) {
-            return Err(ContractError::TestOnly { msg: "duplicate witness or did_address".into() });
+        let mut slots: Vec<TestOnlySubject> = vec![];
+        for s in &msg.test_only_subjects {
+            let w = deps.api.addr_validate(&s.witness)?;
+            let d = deps.api.addr_validate(&s.did_address)?;
+            if w == d {
+                return Err(ContractError::TestOnly { msg: "witness and did_address must differ (a borrowed DID)".into() });
+            }
+            if slots.iter().any(|x| x.witness == w.as_str() || x.did_address == d.as_str()) {
+                return Err(ContractError::TestOnly { msg: "duplicate witness or did_address".into() });
+            }
+            slots.push(TestOnlySubject { witness: w.to_string(), did_address: d.to_string() });
         }
-        slots.push(TestOnlySubject { witness: w.to_string(), did_address: d.to_string() });
-    }
-    let test_only = !slots.is_empty();
+        slots
+    };
     CONFIG.save(
         deps.storage,
-        &Config { owner: info.sender.clone(), denom: msg.denom, min_kyc_level: msg.min_kyc_level, deposit: msg.deposit, test_only: slots },
+        &Config {
+            owner: info.sender.clone(),
+            denom: msg.denom,
+            min_kyc_level: msg.min_kyc_level,
+            deposit: msg.deposit,
+            #[cfg(feature = "test-only-witness")]
+            test_only: slots.clone(),
+        },
     )?;
     NEXT_EVENT_ID.save(deps.storage, &1)?;
+    #[allow(unused_mut)]
     let mut res = Response::new().add_attribute("action", "instantiate").add_attribute("owner", info.sender);
-    if test_only {
-        res = res.add_attribute("test_only", TEST_ONLY_NOTICE);
+    #[cfg(feature = "test-only-witness")]
+    {
+        if !slots.is_empty() {
+            res = res.add_attribute("test_only", TEST_ONLY_NOTICE);
+        }
     }
     Ok(res)
 }
@@ -171,13 +188,14 @@ fn submit_witness(
         return invalid("bearing_deg must be 0..=359 and pitch_deg -90..=90");
     }
 
-    // which address is checked at ME ID? (TEST ONLY slots check a borrowed public address)
-    let slot = cfg.test_only.iter().find(|s| s.witness == info.sender.as_str());
-    let test_only = slot.is_some();
-    let did_address: Addr = match slot {
-        Some(s) => deps.api.addr_validate(&s.did_address)?,
-        None => info.sender.clone(),
+    // which address is checked at ME ID? (TEST ONLY build: slots check a borrowed public address)
+    #[cfg(feature = "test-only-witness")]
+    let (test_only, did_address): (bool, Addr) = match cfg.test_only.iter().find(|s| s.witness == info.sender.as_str()) {
+        Some(s) => (true, deps.api.addr_validate(&s.did_address)?),
+        None => (false, info.sender.clone()),
     };
+    #[cfg(not(feature = "test-only-witness"))]
+    let did_address: Addr = info.sender.clone();
 
     let (did_info, err) = query_did(&deps.querier, did_address.as_str())?;
     let did_info = did_info.ok_or(ContractError::NoMeId { reason: err.unwrap_or_default() })?;
@@ -234,6 +252,7 @@ fn submit_witness(
         witness: info.sender.clone(),
         did: did_info.did.clone(),
         did_address: did_address.to_string(),
+        #[cfg(feature = "test-only-witness")]
         test_only,
         photo_sha256,
         geocell,
@@ -253,6 +272,7 @@ fn submit_witness(
     COMMITS.save(deps.storage, (event_id, did_info.did.as_str()), &commit)?;
     PHOTOS.save(deps.storage, (event_id, commit.photo_sha256.as_str()), &did_info.did)?;
 
+    #[allow(unused_mut)]
     let mut res = Response::new()
         .add_attribute("action", "submit_witness")
         .add_attribute("event_id", event_id.to_string())
@@ -265,8 +285,11 @@ fn submit_witness(
         EVENTS.save(deps.storage, event_id, &ev)?;
         res = res.add_attribute("violation", v).add_attribute("forfeited", cfg.deposit);
     }
-    if test_only {
-        res = res.add_attribute("test_only", "TEST ONLY: borrowed public DID, not an independent human");
+    #[cfg(feature = "test-only-witness")]
+    {
+        if test_only {
+            res = res.add_attribute("test_only", "TEST ONLY: borrowed public DID, not an independent human");
+        }
     }
     Ok(res)
 }
@@ -313,11 +336,18 @@ fn buy_license(deps: DepsMut, _env: Env, info: MessageInfo, event_id: u64) -> Re
     if !dust.is_zero() {
         res = res.add_message(BankMsg::Send { to_address: ev.creator.to_string(), amount: vec![Coin { denom: cfg.denom.clone(), amount: dust }] });
     }
+    #[cfg(feature = "test-only-witness")]
     let test_included = valid.iter().any(|c| c.test_only);
     ev.pool_forfeit = Uint128::zero();
     ev.licenses_sold += 1;
     EVENTS.save(deps.storage, event_id, &ev)?;
-    LICENSES.save(deps.storage, (event_id, &info.sender), &License { paid: ev.license_price, score: sc.total, test_only_included: test_included })?;
+    LICENSES.save(deps.storage, (event_id, &info.sender), &License {
+            paid: ev.license_price,
+            score: sc.total,
+            #[cfg(feature = "test-only-witness")]
+            test_only_included: test_included,
+        },
+    )?;
     res = res
         .add_attribute("action", "buy_license")
         .add_attribute("event_id", event_id.to_string())
@@ -325,8 +355,11 @@ fn buy_license(deps: DepsMut, _env: Env, info: MessageInfo, event_id: u64) -> Re
         .add_attribute("score", sc.total.to_string())
         .add_attribute("distributed", paid)
         .add_attribute("dust_to_creator", dust);
-    if test_included {
-        res = res.add_attribute("test_only", "TEST ONLY: the score includes borrowed public DIDs");
+    #[cfg(feature = "test-only-witness")]
+    {
+        if test_included {
+            res = res.add_attribute("test_only", "TEST ONLY: the score includes borrowed public DIDs");
+        }
     }
     Ok(res)
 }
@@ -360,13 +393,16 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     match msg {
         QueryMsg::Config {} => {
             let c = CONFIG.load(deps.storage)?;
+            #[cfg(feature = "test-only-witness")]
             let notice = if c.test_only.is_empty() { String::new() } else { TEST_ONLY_NOTICE.to_string() };
             to_json_binary(&ConfigResponse {
                 owner: c.owner.to_string(),
                 denom: c.denom,
                 min_kyc_level: c.min_kyc_level,
                 deposit: c.deposit,
+                #[cfg(feature = "test-only-witness")]
                 test_only_subjects: c.test_only,
+                #[cfg(feature = "test-only-witness")]
                 test_only_notice: notice,
             })
         }
@@ -382,10 +418,18 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             EVENTS.load(deps.storage, event_id)?;
             let commits = event_commits(deps, event_id)?;
             let valid: Vec<&Commit> = commits.iter().filter(|c| c.status == CommitStatus::Valid).collect();
-            let real: Vec<&Commit> = valid.iter().copied().filter(|c| !c.test_only).collect();
-            let test: Vec<&Commit> = valid.iter().copied().filter(|c| c.test_only).collect();
-            let notice = if test.is_empty() { String::new() } else { TEST_ONLY_NOTICE.to_string() };
-            to_json_binary(&ScoreResponse { event_id, real: score(&real), test_only: score(&test), combined: score(&valid), test_only_notice: notice })
+            #[cfg(feature = "test-only-witness")]
+            {
+                let real: Vec<&Commit> = valid.iter().copied().filter(|c| !c.test_only).collect();
+                let test: Vec<&Commit> = valid.iter().copied().filter(|c| c.test_only).collect();
+                let notice = if test.is_empty() { String::new() } else { TEST_ONLY_NOTICE.to_string() };
+                to_json_binary(&ScoreResponse { event_id, real: score(&real), test_only: score(&test), combined: score(&valid), test_only_notice: notice })
+            }
+            #[cfg(not(feature = "test-only-witness"))]
+            {
+                let all = score(&valid);
+                to_json_binary(&ScoreResponse { event_id, real: all.clone(), combined: all })
+            }
         }
         QueryMsg::License { event_id, buyer } => {
             let b = deps.api.addr_validate(&buyer)?;
@@ -393,6 +437,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
             to_json_binary(&LicenseResponse {
                 paid: l.as_ref().map(|l| l.paid),
                 score_at_purchase: l.as_ref().map(|l| l.score),
+                #[cfg(feature = "test-only-witness")]
                 test_only_included: l.as_ref().map(|l| l.test_only_included),
             })
         }

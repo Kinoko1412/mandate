@@ -105,7 +105,7 @@ export function App() {
       <header>
         <h1>Witness Quorum <span>v2</span></h1>
         <div class="fict">FICTIONAL DEMO SCENARIO: an invented election-day polling-station vote-count dispute. No real election, place or person.</div>
-        <div class="banner">TEST ONLY: the team holds 1 real ME ID. Witnesses marked T use borrowed public DIDs and are not independent humans. Their score is shown separately.</div>
+        <div class="banner">TEST ONLY (testnet demo build only; the production build has no such slots): the team holds 1 real ME ID. Witnesses marked T use borrowed public DIDs and are not independent humans. Their score is shown separately.</div>
       </header>
       <main>
         <aside>

@@ -3,6 +3,7 @@ use crate::state::{Commit, Event};
 use cosmwasm_schema::{cw_serde, QueryResponses};
 use cosmwasm_std::Uint128;
 
+#[cfg(feature = "test-only-witness")]
 /// TEST ONLY: `witness` is one of our own test accounts, but the ME ID check is made against the
 /// borrowed public address `did_address`.
 #[cw_serde]
@@ -19,7 +20,9 @@ pub struct InstantiateMsg {
     pub min_kyc_level: u8,
     /// exact deposit each witness must attach to a commit; 0 = no deposit / no forfeiture
     pub deposit: Uint128,
-    /// TEST ONLY, at most 3. Empty in a real deployment.
+    /// TEST ONLY (feature `test-only-witness`, testnet demo build only), at most 3.
+    /// Without the feature this field does not exist and any message carrying it is rejected (unknown field).
+    #[cfg(feature = "test-only-witness")]
     #[serde(default)]
     pub test_only_subjects: Vec<TestOnlySubject>,
 }
@@ -78,8 +81,10 @@ pub struct ConfigResponse {
     pub denom: String,
     pub min_kyc_level: u8,
     pub deposit: Uint128,
+    #[cfg(feature = "test-only-witness")]
     pub test_only_subjects: Vec<TestOnlySubject>,
     /// non-empty when test_only_subjects is non-empty
+    #[cfg(feature = "test-only-witness")]
     pub test_only_notice: String,
 }
 
@@ -104,9 +109,11 @@ pub struct ScoreResponse {
     /// real witnesses only
     pub real: ScoreBreakdown,
     /// TEST ONLY witnesses only (borrowed public DIDs)
+    #[cfg(feature = "test-only-witness")]
     pub test_only: ScoreBreakdown,
     /// everything that is sellable; includes TEST ONLY witnesses
     pub combined: ScoreBreakdown,
+    #[cfg(feature = "test-only-witness")]
     pub test_only_notice: String,
 }
 
@@ -114,5 +121,6 @@ pub struct ScoreResponse {
 pub struct LicenseResponse {
     pub paid: Option<Uint128>,
     pub score_at_purchase: Option<u32>,
+    #[cfg(feature = "test-only-witness")]
     pub test_only_included: Option<bool>,
 }

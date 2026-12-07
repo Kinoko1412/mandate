@@ -11,6 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 library = []
+# TEST ONLY (testnet demo build only): enables borrowed-DID witness slots. OFF by default; a production build contains no such code.
+test-only-witness = []
 
 [profile.release]
 opt-level = 3

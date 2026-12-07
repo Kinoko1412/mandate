@@ -30,6 +30,7 @@ pub enum ContractError {
     #[error("event {event_id} is full ({max} commits)")]
     EventFull { event_id: u64, max: u32 },
 
+    #[cfg(feature = "test-only-witness")]
     #[error("TEST ONLY slot not allowed: {msg}")]
     TestOnly { msg: String },
 

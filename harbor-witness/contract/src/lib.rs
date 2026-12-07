@@ -6,8 +6,9 @@
 //! per event, computes an independence-weighted corroboration score and splits a buyer's payment
 //! between witnesses by their individual points.
 //!
-//! TEST ONLY: the owner may declare up to 3 `test_only_subjects` at instantiate (borrowed public DIDs).
-//! Their score is reported separately from real witnesses and every related attribute says TEST ONLY.
+//! TEST ONLY (cargo feature `test-only-witness`, OFF by default, testnet demo build only): the owner may declare
+//! up to 3 `test_only_subjects` at instantiate (borrowed public DIDs). Their score is reported separately from real
+//! witnesses and every related attribute says TEST ONLY. A default build contains no such code and rejects the field.
 
 pub mod contract;
 pub mod did;

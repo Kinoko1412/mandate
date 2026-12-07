@@ -1,10 +1,13 @@
+#[cfg(feature = "test-only-witness")]
 use crate::msg::TestOnlySubject;
 use cosmwasm_schema::cw_serde;
 use cosmwasm_std::{Addr, Uint128};
 use cw_storage_plus::{Item, Map};
 
+#[cfg(feature = "test-only-witness")]
 pub const MAX_TEST_ONLY: usize = 3;
 pub const MAX_COMMITS_PER_EVENT: u32 = 20;
+#[cfg(feature = "test-only-witness")]
 pub const TEST_ONLY_NOTICE: &str = "TEST ONLY: some witnesses use borrowed public DIDs; their score is reported separately and is not a demo of independent humans";
 
 #[cw_serde]
@@ -13,6 +16,7 @@ pub struct Config {
     pub denom: String,
     pub min_kyc_level: u8,
     pub deposit: Uint128,
+    #[cfg(feature = "test-only-witness")]
     pub test_only: Vec<TestOnlySubject>,
 }
 
@@ -46,6 +50,7 @@ pub struct Commit {
     pub did: String,
     /// address the DID is bound to (== witness for real witnesses, the borrowed address for TEST ONLY)
     pub did_address: String,
+    #[cfg(feature = "test-only-witness")]
     pub test_only: bool,
     pub photo_sha256: String,
     pub geocell: String,
@@ -71,6 +76,7 @@ pub struct Commit {
 pub struct License {
     pub paid: Uint128,
     pub score: u32,
+    #[cfg(feature = "test-only-witness")]
     pub test_only_included: bool,
 }
 
