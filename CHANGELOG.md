@@ -1,5 +1,46 @@
 # CHANGELOG
 
+## HARBOR contest period, branch `harbor/base` (since `256e9dd`, the BEACON submission snapshot)
+
+Compiled from `git log 256e9dd..HEAD` (22 commits). Entries below the horizontal rule are older, pre-contest history and are kept unchanged.
+
+### me-lint (rules v1 to v4)
+- v1: `e5d59fe` me-lint contract safety checker (rules ME001-ME005) and the `lint_contract` MCP tool.
+- v2: `7b938fb` ME001 call-path severity and false-positive fixes found on the N1 public-contract corpus. `d3acfdd` synthetic ME fixtures; held-out run recorded, rules frozen at v2.
+- v3: `c9f3ff2` rules tuned on N1 plus held-out corpora, then frozen.
+- v4: `4548db7` cfg handling made three-valued, test crates dropped from analysis, DID record binding rule, me-hub version whitelist.
+
+### me-mcp
+- `bd37936` me-client + me-mcp Rust workspace (stdio MCP server over the ME testnet client).
+- `e5d59fe` adds the `lint_contract` tool (see me-lint).
+- `1beef7f` Dockerfile, QUICKSTART and stdio verify script for reviewers.
+- `b81973d` QUICKSTART UX fixes from the N12 review (timing, source, rule list, rmcp note, PowerShell one-liner, expected reply).
+- `241abc1` three entry points at the top of `harbor/README.md`; QUICKSTART clone URL.
+
+### me-client
+- `bd37936` initial typed REST client (ME ID lookup, balances, send, contract execute, tx lookup).
+- `a122554` verify that the DID record address equals the queried address.
+- `a79f25e` accept `""`, `[]` or a string for DID `sub_account`.
+
+### kya-cw
+- `59d53cd` require DID record address == queried address (harbor/base only).
+- `cd7c5d7` testnet deploy and smoke-test script with recorded result (code 79, OwnerMeIdAddressMismatch build).
+- `85a8440` testnet fee-split reconciliation and an on-chain rejected spend (variant B, no ME ID).
+- `9e4674d` docs: allowance behaviour (`period_seconds=0` is a lifetime cap; re-grant resets the period).
+
+### Security review fixes (N15)
+- `2aa2cb1` me-lint: do not follow symlinks in `artifacts/`, read only regular files, cap reads.
+- `6d51b89` me-lint: do not follow a symlinked `Cargo.toml`.
+- `eb9d4f5` me-mcp: cap the send fee and ignore filesystem roots as lint roots.
+- `4204b91` me-mcp: require `ME_LINT_ROOTS`; per-process total cap for `send_mec`.
+- `95d7ec1` kya-cw: spend without memo no longer fails; refuse stray funds and non-budget denoms.
+
+### Experiments
+- `b2fddf0` mcp-ab: S2 with/without me-mcp pilot, judge suite and calibration.
+- `5c9a825` mcp-ab: S2 formal run (n=10 x 4 groups), T2b/T2c judge, stats and RESULTS.
+
+---
+
 ## Day 4 — Evidence Agent + Four-act Demo + Trust P1 覆驗（2026-08-27，branch `feature/agent-demo-integration`）
 
 Draft PR [#6](https://github.com/1qaz0726-star/mandate/pull/6) 為對 **`main` 的累積型 Draft PR**（已含 Day 1–4）；PR #3／#4／#5 亦 target `main`、內容已涵蓋、**均未 merge**（#4 `55ac373` ≈ `b4a8bef`）。Runtime commits（git 記錄 **2026-08-24～25**）：`b4a8bef`、`635baf7`、`9b2e6ab`、`b712df2`；瀏覽器資源 `c1d4ec6`。部署：https://mandate.1qaz0726.workers.dev（Version ID `6178232c-8ebf-4d0a-ab0f-814af9719ee0`）。8/28 建議 merge **#6** 並關閉舊 PR。

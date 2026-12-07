@@ -10,6 +10,30 @@ Repository: https://github.com/Kinoko1412/mandate (private; reviewer access is g
 | **2. me-lint + MCP** | `me-lint` checks CosmWasm contracts for ME-specific mistakes (rules ME001-ME005); `me-mcp` exposes it to an AI client. | [me-mcp/QUICKSTART.md](me-mcp/QUICKSTART.md) (one Docker command, about 1 minute after the first build); rule table in [me-lint section below](#me-lint-me-contract-safety-checker) | 5 min |
 | **3. Mini program** | Proof to zero: a read-only ME ID lookup page for ME Pass (testnet). Outside ME Pass it opens in test mode. | https://proof-to-zero.pages.dev/ (try a regular browser, then paste any address starting with `me1`) | 1 min |
 
+## Reviewer 5-minute path
+
+1. Clone and enter the branch (access is granted on submission):
+   ```sh
+   git clone -b harbor/base https://github.com/Kinoko1412/mandate.git && cd mandate
+   ```
+2. Run the me-lint example (needs Docker only; builds me-lint, then scans a fixture that contains two known ME001 findings, so exit code 1 is the expected result):
+   ```sh
+   docker run --rm -v "$PWD":/repo:ro -e CARGO_TARGET_DIR=/tmp/t -w /repo/harbor rust:1-slim-bookworm cargo run -q --release -p me-lint -- /repo/harbor/me-lint/tests/fixtures/kya_cw_before
+   ```
+3. Run the tests (workspace; from `harbor/`, Git Bash or any POSIX shell):
+   ```sh
+   cd harbor && ./docker.sh "cargo test"
+   ```
+4. On-chain record (ME testnet `mechain_400-1`, kya-cw, code id 79; full list in `contracts/kya-cw/deploy/out/kya-fix-testnet.json`):
+   - store_code tx `856624D6928331CC78A5629C20F5A45E67EA0B93ADB6D427DC71ADCE1A325875`
+   - accepted spend tx `894946F86E164A609A15D7906357D787BA1F53E3772F0AFED747FBC7F8BFBAE7`
+   - rejected spend tx (owner without ME ID, included with code 5) `BCCEE080D4E63779B02E24C809D34288ADDBDCB646DC056661516AF0BEB68DDD`
+   - contract `me1chmdaett2tessxyvy6zvcealchznls7h80eynn3fgxfcy6qludeqvn2nmd`
+
+CI workflow included (manual trigger): `.github/workflows/ci.yml` runs `cargo test`, the cosmwasm optimizer 0.15.1 build with sha256 in the job summary, `cosmwasm-check` 1.4.x and a me-lint self-scan. It only runs when started by hand (`workflow_dispatch`); nothing runs on push or pull request.
+
+License: TBD by the team before submission.
+
 Shared Rust foundation for the Meta Earth (ME) HARBOR hackathon: a typed ME testnet client and a
 stdio MCP server that exposes a few safe chain tools to an AI agent.
 

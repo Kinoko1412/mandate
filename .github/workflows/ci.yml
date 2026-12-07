@@ -1,0 +1,134 @@
+# CI for harbor/base. MANUAL TRIGGER ONLY (workflow_dispatch): nothing runs on push, pull_request or schedule.
+# Every job has timeout-minutes and a concurrency group so usage stays bounded if someone starts it.
+#
+# Jobs
+#   test      cargo test: harbor workspace (me-client, me-mcp, me-lint) and contracts/kya-cw (default + test-did-subject)
+#   wasm      cosmwasm/optimizer 0.15.1 -> kya_cw.wasm, sha256 in the job summary, cosmwasm-check 1.4.x
+#   me-lint   self-scan: build me-lint from this repo and scan contracts/kya-cw
+name: ci
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-test-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            harbor/target
+            contracts/kya-cw/target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('harbor/Cargo.lock', 'contracts/kya-cw/Cargo.lock') }}
+          restore-keys: cargo-test-${{ runner.os }}-
+      - name: cargo test (harbor workspace)
+        working-directory: harbor
+        run: cargo test --workspace --locked
+      - name: cargo test (kya-cw, default)
+        working-directory: contracts/kya-cw
+        run: cargo test --locked
+      - name: cargo test (kya-cw, TEST ONLY feature test-did-subject)
+        working-directory: contracts/kya-cw
+        run: cargo test --locked --features test-did-subject
+
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-wasm-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      # cosmwasm-check 1.4 pulls in old wasmer; with a newer Rust it fails to link (__rust_probestack), so pin 1.80
+      - uses: dtolnay/rust-toolchain@1.80
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cosmwasm-check
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/optimizer-cache
+          key: cargo-wasm-${{ runner.os }}-check1.4-${{ hashFiles('contracts/kya-cw/Cargo.lock') }}
+          restore-keys: cargo-wasm-${{ runner.os }}-check1.4-
+      - name: cosmwasm/optimizer 0.15.1
+        working-directory: contracts/kya-cw
+        run: |
+          mkdir -p "$HOME/optimizer-cache/target" "$HOME/optimizer-cache/registry"
+          docker run --rm -v "$PWD":/code \
+            -v "$HOME/optimizer-cache/target":/target \
+            -v "$HOME/optimizer-cache/registry":/usr/local/cargo/registry \
+            cosmwasm/optimizer:0.15.1
+          sudo chown -R "$(id -u)" artifacts
+          ls -l artifacts
+      - name: sha256 to job summary
+        working-directory: contracts/kya-cw
+        run: |
+          {
+            echo '### kya_cw.wasm (cosmwasm/optimizer 0.15.1)'
+            echo '```'
+            sha256sum artifacts/kya_cw.wasm
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: install cosmwasm-check 1.4.x
+        run: |
+          if ! command -v cosmwasm-check >/dev/null; then
+            cargo install cosmwasm-check --version '~1.4' --locked
+          fi
+          cosmwasm-check --version
+      - name: cosmwasm-check (wasmvm 1.4 capabilities)
+        run: |
+          cosmwasm-check --available-capabilities iterator,staking,stargate,cosmwasm_1_1,cosmwasm_1_2,cosmwasm_1_3,cosmwasm_1_4 contracts/kya-cw/artifacts/kya_cw.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kya-cw-wasm
+          path: |
+            contracts/kya-cw/artifacts/kya_cw.wasm
+            contracts/kya-cw/artifacts/checksums.txt
+
+  me-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-me-lint-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            harbor/target
+          key: cargo-lint-${{ runner.os }}-${{ hashFiles('harbor/Cargo.lock') }}
+          restore-keys: cargo-lint-${{ runner.os }}-
+      - name: build me-lint
+        working-directory: harbor
+        run: cargo build --release --locked -p me-lint
+      - name: me-lint self-scan of contracts/kya-cw (fails on findings of severity high)
+        run: |
+          harbor/target/release/me-lint --format human --fail-on high contracts/kya-cw | tee lint.txt
+          {
+            echo '### me-lint self-scan: contracts/kya-cw'
+            echo '```'
+            cat lint.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
