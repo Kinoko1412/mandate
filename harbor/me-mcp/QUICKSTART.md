@@ -1,4 +1,6 @@
-# me-mcp quickstart (for reviewers, about 5 minutes)
+# me-mcp quickstart (for reviewers)
+
+Time: about 1 minute to verify once Docker and the image exist. The first image build adds about 3 minutes (more if the Rust base image must be pulled).
 
 `me-mcp` is a stdio MCP server. It exposes four tools (from `src/main.rs`):
 
@@ -11,10 +13,20 @@
 
 The quickstart only uses `lint_contract`: offline, no key, no network.
 
+What `lint_contract` checks (details in `harbor/README.md`; a clean run is not a proof of safety):
+
+| rule | in one line |
+|---|---|
+| ME001 | A DID query result is used without comparing the returned `info.address` with the queried address (a re-issued DID can return another address's record). The two findings below are this rule. |
+| ME002 | A Stargate/gRPC query path other than the three ME paths the chain allows. |
+| ME003 | Floating-point code (`f32`/`f64`, or serde features that pull it in), which older wasmvm rejects. |
+| ME004 | A 6-decimal assumption for MEC, which has 8 decimals. |
+| ME005 | A hardcoded fee below the ME minimum (heuristic, low confidence). |
+
 ## Prerequisites
 
 - Docker (any recent Docker Desktop / Engine), about 2 GB free disk for the build, 2 GB RAM.
-- Git and this repository (`harbor/` directory is the build context).
+- The source: check out the repository and the commit named in the submission (this document does not carry a clone URL). Run every command below from its `harbor/` directory, which is the Docker build context.
 - Optional, only for the verify script: Python 3.9+.
 - A contract directory to lint. This repo ships a fixture with two known ME001 findings:
   `me-lint/tests/fixtures/kya_cw_before/`.
@@ -48,7 +60,7 @@ python me-mcp/verify_stdio.py -- docker run -i --rm \
 
 On Git Bash for Windows, prefix with `MSYS_NO_PATHCONV=1`.
 
-Expected output (actually observed; messages truncated here):
+Expected output (actually observed; messages truncated here with `...`; the full message continues on the same line):
 
 ```
 initialize -> {'name': 'rmcp', 'version': '3.12.1'}
@@ -59,7 +71,13 @@ lint_contract -> 2 findings
 RESULT: OK (ME001 reported)
 ```
 
-Exit code 0 means the server works end to end. Takes about 1 second once the image exists.
+Exit code 0 means the server works end to end: the script exits 0 when `lint_contract` reports at least one ME001 finding on this fixture, and prints `UNEXPECTED (no ME001)` otherwise. The `initialize` line shows the name and version reported by the MCP SDK the server is built on (`rmcp`), not a me-mcp release number. Takes about 1 second once the image exists.
+
+PowerShell (one line, no continuation characters):
+
+```powershell
+python me-mcp/verify_stdio.py -- docker run -i --rm -v "${PWD}/me-lint/tests/fixtures/kya_cw_before:/work:ro" me-mcp
+```
 
 ## 3. Client configuration
 
@@ -124,6 +142,8 @@ or a project `.mcp.json`:
 ```
 
 Then ask the agent: "Use lint_contract on /work and summarise the findings."
+
+Expected reply (as observed with Claude Code on the bundled fixture): two ME001 findings, one high at `src/contract.rs:109` and one medium at `src/contract.rs:177`. Wording will vary.
 
 ### Alternative without Docker (`cargo install`)
 
