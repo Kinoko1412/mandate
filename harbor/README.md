@@ -12,6 +12,8 @@ Repository: https://github.com/Kinoko1412/mandate (private; reviewer access is g
 
 ## Reviewer 5-minute path
 
+Prerequisites (not repeated below): Docker with BuildKit (Docker Desktop or Engine 23 or newer; verified with 29.x), network access to crates.io and Docker Hub during the first build, about 2 GB free disk and 2 GB RAM, Git. Python 3.9+ is only needed for the optional verify script in [me-mcp/QUICKSTART.md](me-mcp/QUICKSTART.md). Commands use a POSIX shell (Git Bash on Windows, macOS, Linux); a PowerShell variant is given where it differs. Measured cold times on a Windows laptop with Docker Desktop and `rust:1-slim-bookworm` already pulled: step 2 about 45 s, step 3 about 85 s, image build in the QUICKSTART about 3 min. Add a few minutes for the first image pull on a slow connection.
+
 1. Clone and enter the branch (access is granted on submission):
    ```sh
    git clone -b harbor/base https://github.com/Kinoko1412/mandate.git && cd mandate
@@ -20,10 +22,14 @@ Repository: https://github.com/Kinoko1412/mandate (private; reviewer access is g
    ```sh
    docker run --rm -v "$PWD":/repo:ro -e CARGO_TARGET_DIR=/tmp/t -w /repo/harbor rust:1-slim-bookworm cargo run -q --release -p me-lint -- /repo/harbor/me-lint/tests/fixtures/kya_cw_before
    ```
+   - Git Bash on Windows: prefix the command with `MSYS_NO_PATHCONV=1`. Without it Git Bash rewrites `/repo/harbor` and Docker stops with `the working directory 'C:/.../Git/repo/harbor' is invalid`.
+   - PowerShell: write the mount as `-v "${PWD}:/repo:ro"` (the form `"$PWD":/repo:ro` fails with `invalid reference format`), and put the whole command on one line.
+   - Expect about 45 s (compiles me-lint and downloads crates), then two ME001 findings (`[HIGH] ... check_owner_me_id`, `[MEDIUM] ... query`) and exit code 1.
 3. Run the tests (workspace; from `harbor/`, Git Bash or any POSIX shell):
    ```sh
    cd harbor && ./docker.sh "cargo test"
    ```
+   Expect about 85 s on a fresh cache and all `test result: ok` lines (no failures). `docker.sh` is a POSIX script, so on PowerShell run it through Git Bash (`bash ./docker.sh "cargo test"`). It uses the cache volumes `harbor-target` and `harbor-cargo-registry` and the container name `harbor-build`; to use other names, set `TARGET_VOL`, `REGISTRY_VOL` and `CONTAINER_NAME` in the environment (for example `TARGET_VOL=my-target REGISTRY_VOL=my-registry CONTAINER_NAME=my-test ./docker.sh "cargo test"`). Add `CARGO_BUILD_JOBS=2` on a low-memory machine.
 4. On-chain record (ME testnet `mechain_400-1`, kya-cw). Current build: code id 80 (full list in `contracts/kya-cw/deploy/out/kya-redeploy-testnet.json`):
    - contract [`me1588525l36yct89vyhf64p23ksvwcalzkvw26tk64zqmwtywt720sucr3g4`](https://www.explorer-testnet.me/en-US/accountDetails/me1588525l36yct89vyhf64p23ksvwcalzkvw26tk64zqmwtywt720sucr3g4?isContractAddress=true)
    - accepted spend tx with no memo field (confirms the empty-memo fix) [`1935C360B9BF9998EBEB568170605103ACD8E4D3F68A1ECEF0572297674C511D`](https://www.explorer-testnet.me/en-US/transactions/1935C360B9BF9998EBEB568170605103ACD8E4D3F68A1ECEF0572297674C511D) (code 0)
@@ -152,7 +158,9 @@ Demo video and screenshots were recorded with v4 (binary e28a6a2a…); current r
 
 ```sh
 # inside the container (mount the repo so the contract is visible):
-EXTRA_MOUNTS="-v C:/src/mandate-harbor-base:/repo:ro" ./docker.sh "cargo run -q --release -p me-lint -- /repo/contracts/kya-cw"
+# from harbor/ in Git Bash; the mount is the repository root (one level up):
+EXTRA_MOUNTS="-v $(cd .. && pwd -W):/repo:ro" ./docker.sh "cargo run -q --release -p me-lint -- /repo/contracts/kya-cw"
+# macOS / Linux: EXTRA_MOUNTS="-v $(cd .. && pwd):/repo:ro" ./docker.sh "..."   (same command otherwise)
 me-lint [--format human|json] [--fail-on info|low|medium|high|none] [--allow ME005,..] [--no-wasm] <path>
 me-lint --list-rules
 ```
@@ -168,7 +176,7 @@ Each finding has rule code, severity, confidence, `file:line:col`, symbol, messa
 | ME004 | medium | `1_000_000`, `1e6`, `pow(6)` or `decimals = 6` in an item that also mentions mec/umec. MEC has 8 decimals (1 MEC = 1e8 umec). | Use `100_000_000`. |
 | ME005 | medium, low confidence | Hardcoded `*fee*` value (not bps/rate/limit) between 1 and 9999 umec; ME minimum fee is about 10000 umec. | Use at least 10_000 umec, keep configurable. |
 
-Scope: files of `#[cfg(test)] mod x;` modules, dirs `tests/ testing/ test-suite/ e2e/ ci/ target/`, and crates whose Cargo.toml has no cosmwasm-std are not analysed. Findings in library crates (no `cdylib`) are downgraded one level with low confidence (ME001 excepted); since v5, a crate classified as off-chain is still analysed, as a library, when a contract crate depends on it (normal dependencies only, followed through workspace, path and renamed `package =` entries); a generic `fee` constant (ME005) needs mec/umec in the same file unless its name says tx/gas/min/network. Measured false-positive rate on public contracts: see `H1_me-lint.md` section N1.
+Scope: files of `#[cfg(test)] mod x;` modules, dirs `tests/ testing/ test-suite/ e2e/ ci/ target/`, and crates whose Cargo.toml has no cosmwasm-std are not analysed. Findings in library crates (no `cdylib`) are downgraded one level with low confidence (ME001 excepted); since v5, a crate classified as off-chain is still analysed, as a library, when a contract crate depends on it (normal dependencies only, followed through workspace, path and renamed `package =` entries); a generic `fee` constant (ME005) needs mec/umec in the same file unless its name says tx/gas/min/network. Measured false-positive rates on public contracts are in the corpus table under the v5 notes below (the longer corpus report is kept outside this repository).
 
 Known limits: ME001 matches functions and calls by name (no type resolution) and counts a used `==`/`!=` involving a `.address` field as a check; the dead-comparison check is syntactic, so a named constant flag (`const CHECK: bool = false`), `cfg!(..)`, an empty branch (`if a != b {}`) or `debug_assert*` is still not caught. ME002 does not tell whether a path string runs locally: gRPC paths sent to another chain over ICA are flagged too (the 15 false positives on the fifth held-out corpus), and local queries made through generated Querier wrappers or paths in attribute arguments are missed. ME004/ME005 are heuristics (hence the confidence field). A clean run is not a proof of safety.
 

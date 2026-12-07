@@ -25,7 +25,9 @@ What `lint_contract` checks (details in `harbor/README.md`; a clean run is not a
 
 ## Prerequisites
 
-- Docker (any recent Docker Desktop / Engine), about 2 GB free disk for the build, 2 GB RAM.
+- Docker with BuildKit: Docker Desktop, or Docker Engine 23 or newer (the Dockerfile uses `RUN --mount=type=cache`; verified with Docker 29.x). About 2 GB free disk for the build, 2 GB RAM.
+- Network access to Docker Hub and crates.io during the first build (the tool itself, `lint_contract`, runs offline).
+- Git. On Windows use Git Bash or PowerShell; Python is started as `python` (on Windows the `py` launcher also works; `python3` usually does not exist).
 - The source (private repo; reviewer access is granted on submission):
 
   ```sh
@@ -38,13 +40,15 @@ What `lint_contract` checks (details in `harbor/README.md`; a clean run is not a
 - A contract directory to lint. This repo ships a fixture with two known ME001 findings:
   `me-lint/tests/fixtures/kya_cw_before/`.
 
-## 1. Build the image once (measured 2m54s with `CARGO_BUILD_JOBS=2` and the Rust base image already pulled; the first base-image pull adds a few minutes; the final image is about 146 MB)
+## 1. Build the image once (first build about 3 min: measured 2m54s with `CARGO_BUILD_JOBS=2` and the Rust base image already pulled; the first base-image pull adds a few minutes; the final image is about 146 MB)
 
 From the `harbor/` directory:
 
 ```sh
 docker build --build-arg CARGO_BUILD_JOBS=2 -f me-mcp/Dockerfile -t me-mcp .
 ```
+
+This only needs the `harbor/` folder as build context; no other file or key is required. A second build with unchanged sources finishes in about 30 s because of the Docker layer cache; add `--no-cache` to measure a cold build. If you build under another tag, use that tag instead of `me-mcp` in every command below.
 
 (Multi-stage: `rust:1-slim-bookworm` builds, `debian:bookworm-slim` runs. `CARGO_BUILD_JOBS=2` keeps RAM low; omit on a big machine.)
 
@@ -58,14 +62,13 @@ docker run -i --rm -e ME_LINT_ROOTS=/work -v <CONTRACT_DIR>:/work:ro me-mcp
 
 ## 2. Verify (one command, no AI client needed)
 
-From `harbor/` (Git Bash / macOS / Linux; on PowerShell replace `$PWD` with `${PWD}` and use forward slashes):
+From `harbor/` (Git Bash / macOS / Linux; PowerShell has its own one-line variant below). **Git Bash on Windows: put `MSYS_NO_PATHCONV=1` in front of the command.** Without it Git Bash rewrites `-e ME_LINT_ROOTS=/work` into a Windows path and the check ends with `lint_contract error: refused: '/work' is outside the allowed lint roots (set ME_LINT_ROOTS)` and exit code 1.
 
 ```sh
+# Git Bash: MSYS_NO_PATHCONV=1 python me-mcp/verify_stdio.py ... (same arguments)
 python me-mcp/verify_stdio.py -- docker run -i --rm -e ME_LINT_ROOTS=/work \
   -v "$PWD/me-lint/tests/fixtures/kya_cw_before:/work:ro" me-mcp
 ```
-
-On Git Bash for Windows, prefix with `MSYS_NO_PATHCONV=1`.
 
 Expected output (actually observed; messages truncated here with `...`; the full message continues on the same line):
 
