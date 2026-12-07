@@ -28,7 +28,7 @@ class lock:
             time.sleep(5)
     def __exit__(self, *a): os.rmdir(LOCK)
 lint = None
-if g == 'hc' and nfiles:
+if g in ('hc', 'nl') and nfiles:
     with lock():
         p = subprocess.run([sys.executable, '-X', 'utf8', os.path.join(here, 'mcp_lint2.py'), out], capture_output=True, text=True, encoding='utf8')
     open(os.path.join(run, f'lint_round{k}.json'), 'w', encoding='utf8').write(p.stdout)

@@ -19,6 +19,8 @@ parts = {'r': [rd('docs_b.md'), rem, '## Task\n\n' + task],
          'sb': [rd('docs_b.md'), '## Task\n\n' + task],
          'g': [rd('docs_b.md'), gen, '## Task\n\n' + task],
          'hr': [rd('docs_b.md'), rem, '## Task\n\n' + task],
+         'ng': [rd('docs_b.md'), gen, '## Task\n\n' + task],               # n=30 prereg arm: same text as g
+         'nl': [rd('docs_b.md'), rd('tool_c.md'), '## Task\n\n' + task],   # n=30 prereg arm: same text as c / hc
          'hc': [rd('docs_b.md'), rd('tool_c.md'), '## Task\n\n' + task]}[g]
 txt = '\n\n'.join(parts) + '\n'
 open(os.path.join(run, 'prompt_round1.txt'), 'w', encoding='utf8', newline='\n').write(txt)
