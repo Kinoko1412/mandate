@@ -21,8 +21,8 @@ export function mk(did: string, o: Partial<Commit> & { test_only?: boolean; kyc?
 
 // The first event mirrors the real run on testnet (code_id 74); the other three are local simulations of the demo acts.
 export const EVENTS: EventRec[] = [
-  { id: 1, title: 'Act 1 - old photo passed off as "today at this polling station"', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
-    note: 'Fictional election-day dispute at a polling station. An old clip is claimed to be from today. The contract does NOT detect old footage. It only scores independence: with a single ME ID and no independent witnesses the score is minimal and below the sale threshold, and a commit whose block time is outside the event window is flagged outside_time_window and not counted (score 0). Try both with the form below.', commits: [] },
+  { id: 1, title: 'Act 1 - viral clip "filmed today at PU-X", nobody corroborates', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
+    note: 'Fictional: a viral clip claims to be "filmed today at polling station PU-X". The contract does NOT detect old footage. Inside this event window only the uploader submits (one valid witness: 25 points) or nobody does (0 points). Either way the score stays below the threshold of 60: UNCORROBORATED. Compare with Act 3. Try it: pick any ME ID below and press Simulate commit.', commits: [] },
   { id: 2, title: 'Act 2 - one camp stages "witnesses"', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60,
     note: 'Fictional: three accounts from one party office, DID numbers carry the same date, all filming the same ballot table from the same side: counted as ONE effective witness.',
     commits: [mk('2611270190601', { bearing_deg: 20 }), mk('2611270190602', { bearing_deg: 40 }), mk('2611270190603', { bearing_deg: 60 })] },

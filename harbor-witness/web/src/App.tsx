@@ -131,7 +131,7 @@ export function App() {
           </div>
           <div class="card">
             <h2>Submit a witness commit</h2>
-            <label class="chk"><input type="checkbox" checked={outside} onChange={(e) => setOutside((e.target as HTMLInputElement).checked)} /> Commit time is outside the event window (e.g. an old clip submitted late)</label>
+            {ev.id === 2 && <label class="chk"><input type="checkbox" checked={outside} onChange={(e) => setOutside((e.target as HTMLInputElement).checked)} /> Commit time is outside the event window (small example: shows outside_time_window)</label> }
             <label>Photo (sha256 computed locally)<input type="file" accept="image/*" onChange={(e) => onFile((e.target as HTMLInputElement).files?.[0] ?? null)} /></label>
             <code class="hash">{hash || (file ? 'hashing...' : 'sha256: -')}</code>
             <div class="row">
@@ -152,6 +152,7 @@ export function App() {
         <section class="right">
           <div class="card">
             <h2>Independent corroboration score</h2>
+            {sAll.total < ev.min_score ? <div class="uncorr">UNCORROBORATED<small>score {sAll.total} &lt; threshold {ev.min_score}</small></div> : <div class="corr">CORROBORATED<small>score {sAll.total} &gt;= threshold {ev.min_score}</small></div>}
             <Gauge label="Real witnesses" s={sReal} />
             {hasTest && <Gauge label="TEST ONLY witnesses" s={sTest} tag="TEST ONLY" />}
             <Gauge label={hasTest ? 'Combined (includes TEST ONLY)' : 'Combined'} s={sAll} tag={hasTest ? 'TEST ONLY' : undefined} />
@@ -167,6 +168,7 @@ export function App() {
             {sAll.reasons.map((r) => <p class="reason">{r}</p>)}
             <p class="fine">* DID age is inferred from the first 6 digits (yymmdd) of the DID number. This is an issuer convention, not a protocol guarantee; a failed format check gives no bonus.</p>
           </div>
+          {ev.id === 1 && (() => { const a3 = events.find((e) => e.id === 3)!; const t = score(a3.commits).total; return <div class="card cmp"><h2>Compare with Act 3</h2><p>This clip: <b>{sAll.total}</b> / threshold {ev.min_score}: <b class="bad">UNCORROBORATED</b></p><p>Act 3, {a3.commits.length} independent witnesses: <b>{t}</b> / threshold {a3.min_score}: <b class="good">CORROBORATED</b></p></div>; })()}
           <div class="card">
             <h2>License and payout</h2>
             <p>Price {ev.price} umec | min score {ev.min_score}</p>

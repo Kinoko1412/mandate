@@ -38,3 +38,7 @@ table.bd { width:100%; border-collapse:collapse; margin-top:6px; } .bd td { padd
 .fict { background:#2b1236; border:1px solid #c084fc; color:#e9c8ff; padding:6px 12px; border-radius:6px; font-weight:700; letter-spacing:.04em; margin-bottom:6px; }
 button.lnk { background:none; border:0; color:var(--acc); text-decoration:underline; cursor:pointer; padding:0; font:inherit; }
 label.chk { display:flex; gap:6px; align-items:center; } label.chk input { width:auto; margin:0; }
+
+.uncorr, .corr { font-size:26px; font-weight:800; letter-spacing:.05em; padding:8px 10px; border-radius:8px; margin-bottom:10px; } .uncorr small, .corr small { display:block; font-size:12px; font-weight:600; letter-spacing:0; }
+.uncorr { background:#3a1414; color:#ff8a80; border:2px solid #ff8a80; } .corr { background:#0f2f22; color:var(--real); border:2px solid var(--real); }
+.cmp p { margin:4px 0; } .cmp .bad { color:#ff8a80; } .cmp .good { color:var(--real); }
