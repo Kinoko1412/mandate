@@ -17,8 +17,26 @@ Layout: `contract/` (CosmWasm, `witness-quorum`), `web/` (Vite + Preact demo, lo
 **The testnet Demo build is built with the feature `test-only-witness` ON** (the team has only 1 real ME ID, so the demo borrows 2 public DIDs for TEST ONLY witnesses). The production build has it OFF and contains no such code. Do not deploy the demo build for real use.
 
 ```sh
-./docker.sh "cargo test"                              # default build, 19 integration + 4 unit tests
-./docker.sh "cargo test --features test-only-witness" # demo build, 19 integration + 4 unit tests
+./docker.sh "cargo test"                              # default build, 24 integration + 4 unit tests
+./docker.sh "cargo test --features test-only-witness" # demo build, 24 integration + 4 unit tests
 ```
 
 wasm: build with `cosmwasm/optimizer:0.15.1` (Rust 1.75, wasmvm 1.4 compatible, no floats). The optimizer does not take cargo features, so the demo wasm is built from a copy of the crate whose `Cargo.toml` has `default = ["test-only-witness"]`. Hashes are in the report.
+
+## Money flow and timing
+
+- A witness commit is valid when `window_start <= block time <= window_end`. A commit outside the window or outside the event geocell is a violation: with a deposit it is recorded as forfeited, without one it is rejected.
+- `buy_license` is accepted only **after** the window has ended (`block time > window_end`), when the score can no longer change. The buyer pays exactly `license_price`; it is split by witness points together with any forfeited deposits; integer-division dust goes to the event creator.
+- A valid witness gets its own deposit back with `claim_deposit` once the window has ended, whether or not a license was sold.
+- Forfeited deposits that no license sale has paid out go to the event creator with `claim_forfeit`, after `window_end + refund_grace_seconds` (set at instantiate, default 86400 = 24h, at most 30 days). A sale before then pays them to the valid witnesses instead. Nothing stays locked in the contract.
+- Messages that do not take funds (`instantiate`, `create_event`, `claim_deposit`, `claim_forfeit`) refuse attached funds.
+
+## Known limitations
+
+- **Mempool front-running of the photo hash.** `submit_witness` carries the photo's sha256 in clear. Someone else with an ME ID who sees the transaction before it is included can submit the same hash first; the original witness then gets `DuplicatePhoto` and the copier is counted (and paid) instead. More generally, a hash proves nothing about who holds the photo. Mitigation is planned (see Roadmap).
+- **Self-dealing buyers (accepted trade-off).** The contract refuses a buyer that is itself a witness of the event (or the borrowed-DID address of one), but it cannot tell that several accounts share one owner. A payer who controls the witnesses and buys from a fresh address gets the money back (test `adv_b2_payer_with_own_witness_farm_gets_money_back_not_blocked`). The score measures independence between ME IDs, not between the people who pay; we accept this rather than add an off-chain identity check.
+- The DID age bonus is inferred from the DID number (issuer convention, not a protocol guarantee).
+
+## Roadmap
+
+- **commit-reveal (planned):** witnesses first commit `hash(photo_sha256, witness address, salt)` inside the window and reveal after it closes, so a copied commitment is useless to anyone else. This changes the message interface and is not implemented yet.
