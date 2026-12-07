@@ -33,6 +33,9 @@ pub enum ContractError {
     #[error("owner has no ME ID on chain: {reason}")]
     OwnerNoMeId { reason: String },
 
+    #[error("owner ME ID record belongs to a different address: queried {queried}, got {returned}")]
+    OwnerMeIdAddressMismatch { queried: String, returned: String },
+
     #[error("owner ME ID not eligible: status={status} kyc_level={kyc_level} (need ACTIVE and >= {min})")]
     OwnerNotEligible { status: String, kyc_level: u8, min: u8 },
 

@@ -102,20 +102,30 @@ fn allow_suppresses_rule() {
     assert!(lint_path(&root().join("tests/fixtures/me001_bad"), &o).unwrap().findings.is_empty());
 }
 
-/// The real KYA contract must trigger ME001 at check_owner_me_id and at the second query_did call site.
-/// Looks for contracts/kya-cw relative to the repo root (../../contracts/kya-cw) or $KYA_CW_PATH.
+/// Snapshot of contracts/kya-cw/src at 256e9dd (before the DID address check was added): must give exactly the
+/// two ME001 findings, :109 check_owner_me_id (high, execute path) and :177 query (medium, display only).
 #[test]
-fn kya_cw_has_me001() {
+fn kya_cw_before_fix_has_two_me001() {
+    let r = fixture("kya_cw_before");
+    let hits: Vec<_> = r.findings.iter().filter(|f| f.rule == "ME001").collect();
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    let sev = |sym: &str| hits.iter().find(|f| f.symbol.as_deref() == Some(sym) && f.file.ends_with("contract.rs")).map(|f| (f.line, f.severity));
+    assert_eq!(sev("check_owner_me_id"), Some((109, me_lint::Severity::High)), "{hits:?}");
+    assert_eq!(sev("query"), Some((177, me_lint::Severity::Medium)), "{hits:?}");
+}
+
+/// The live contracts/kya-cw (after the fix) must have no ME001. Looks for ../../contracts/kya-cw or $KYA_CW_PATH.
+#[test]
+fn kya_cw_after_fix_has_no_me001() {
     let p = std::env::var("KYA_CW_PATH").map(PathBuf::from).unwrap_or_else(|_| root().join("../../contracts/kya-cw"));
     if !Path::new(&p).exists() {
         eprintln!("skip: {} not mounted", p.display());
         return;
     }
     let r = lint_path(&p, &Options::default()).unwrap();
+    assert!(r.files_scanned > 0);
     let hits: Vec<_> = r.findings.iter().filter(|f| f.rule == "ME001").collect();
-    let sev = |sym: &str| hits.iter().find(|f| f.symbol.as_deref() == Some(sym) && f.file.ends_with("contract.rs")).map(|f| (f.line, f.severity));
-    assert_eq!(sev("check_owner_me_id"), Some((109, me_lint::Severity::High)), "{hits:?}");
-    assert_eq!(sev("query"), Some((177, me_lint::Severity::Medium)), "{hits:?}");
+    assert!(hits.is_empty(), "{hits:?}");
 }
 
 #[test]

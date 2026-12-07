@@ -22,7 +22,10 @@ const DENOM: &str = "umec";
 /// address -> (status, kycLevel)；沒有的地址回 "did not found"
 type DidTable = Rc<RefCell<HashMap<String, (&'static str, &'static str)>>>;
 
-struct MockMeDid(DidTable);
+/// queried address -> address the (mock) chain puts into the returned record (simulates a re-issued DID)
+type Reissued = Rc<RefCell<HashMap<String, String>>>;
+
+struct MockMeDid(DidTable, Reissued);
 
 impl Stargate for MockMeDid {
     fn execute<ExecC, QueryC>(
@@ -54,8 +57,9 @@ impl Stargate for MockMeDid {
         match self.0.borrow().get(&addr) {
             None => bail!("codespace: did, code: 2: DID not found"),
             Some((status, kyc)) => {
+                let record_addr = self.1.borrow().get(&addr).cloned().unwrap_or_else(|| addr.clone());
                 let json = format!(
-                    r#"{{"info":{{"did":"2605105872869","address":"{addr}","pubkey":"","status":"{status}","regionId":"me_earth","kycLevel":"{kyc}","sub_account":""}}}}"#
+                    r#"{{"info":{{"did":"2605105872869","address":"{record_addr}","pubkey":"","status":"{status}","regionId":"me_earth","kycLevel":"{kyc}","sub_account":""}}}}"#
                 );
                 Ok(Binary::from(json.into_bytes()))
             }
@@ -79,6 +83,7 @@ type MeApp = App<
 struct Env {
     app: MeApp,
     dids: DidTable,
+    reissued: Reissued,
     contract: Addr,
     owner: Addr,
     agent: Addr,
@@ -102,15 +107,16 @@ fn setup_inner(min_kyc_level: u8, owner_did: Option<(&'static str, &'static str)
     if let Some((addr, st, kyc)) = subject {
         dids.borrow_mut().insert(addr.to_string(), (st, kyc));
     }
+    let reissued: Reissued = Rc::new(RefCell::new(HashMap::new()));
     let o = owner.clone();
-    let mut app = AppBuilder::default().with_stargate(MockMeDid(dids.clone())).build(|router, _api, storage| {
+    let mut app = AppBuilder::default().with_stargate(MockMeDid(dids.clone(), reissued.clone())).build(|router, _api, storage| {
         router.bank.init_balance(storage, &o, coins(1_000_000_000, DENOM)).unwrap();
     });
     let code_id = app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
     let contract = app
         .instantiate_contract(code_id, owner.clone(), &inst_msg(min_kyc_level, subject.map(|s| s.0)), &coins(50_000_000, DENOM), "kya", None)
         .unwrap();
-    Env { app, dids, contract, owner, agent, seller, stranger }
+    Env { app, dids, reissued, contract, owner, agent, seller, stranger }
 }
 
 fn grant(e: &mut Env, allowed: Option<Vec<String>>, ttl: u64) -> AnyResult<AppResponse> {
@@ -287,4 +293,31 @@ mod test_did_subject {
         let r = e.app.execute_contract(Addr::unchecked("subject"), c, &ExecuteMsg::Revoke { agent }, &[]);
         assert_eq!(err_of(r), ContractError::Unauthorized {});
     }
+}
+
+#[test]
+fn did_record_for_another_address_is_rejected() {
+    let mut e = setup(1, Some(("DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")));
+    grant(&mut e, None, 3600).unwrap();
+    let seller = e.seller.clone();
+    spend(&mut e, &seller, 1).unwrap(); // sanity: matching record passes
+    // the chain now answers the owner's query with a record that belongs to someone else
+    e.reissued.borrow_mut().insert(e.owner.to_string(), "other_address".to_string());
+    match err_of(spend(&mut e, &seller, 1)) {
+        ContractError::OwnerMeIdAddressMismatch { queried, returned } => assert_eq!((queried.as_str(), returned.as_str()), ("owner", "other_address")),
+        other => panic!("expected OwnerMeIdAddressMismatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn agent_status_shows_no_me_id_when_record_address_differs() {
+    let mut e = setup(1, Some(("DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")));
+    grant(&mut e, None, 3600).unwrap();
+    let before: AgentStatusResponse = e.app.wrap().query_wasm_smart(&e.contract, &QueryMsg::AgentStatus { agent: e.agent.to_string() }).unwrap();
+    assert!(before.owner_me_id.found && before.can_spend_now);
+    e.reissued.borrow_mut().insert(e.owner.to_string(), "other_address".to_string());
+    let s: AgentStatusResponse = e.app.wrap().query_wasm_smart(&e.contract, &QueryMsg::AgentStatus { agent: e.agent.to_string() }).unwrap();
+    assert!(!s.owner_me_id.found && !s.can_spend_now);
+    assert!(s.owner_me_id.error.as_deref().unwrap_or("").contains("DID address mismatch"), "{:?}", s.owner_me_id.error);
+    assert!(s.owner_me_id.did.is_none() && s.owner_me_id.status.is_none());
 }
