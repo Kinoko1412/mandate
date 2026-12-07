@@ -26,6 +26,8 @@ pub struct FnFacts {
     pub col: usize,
     pub mentions_did_path: bool,
     pub compares_address: bool,
+    /// Carries `#[entry_point]` (possibly via cfg_attr).
+    pub entry_attr: bool,
     pub calls: Vec<Call>,
 }
 
@@ -145,11 +147,12 @@ pub struct Scanner<'a> {
     pub out: Vec<Finding>,
     pub facts: Vec<FnFacts>,
     stack: Vec<FnFacts>,
+    mec_ctx: bool,
 }
 
 impl<'a> Scanner<'a> {
-    pub fn new(file: &'a str, consts: &'a HashMap<String, String>) -> Self {
-        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![] }
+    pub fn new(file: &'a str, consts: &'a HashMap<String, String>, mec_ctx: bool) -> Self {
+        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx }
     }
 
     fn symbol(&self) -> Option<String> {
@@ -163,9 +166,10 @@ impl<'a> Scanner<'a> {
         self.out.push(Finding { rule, severity, confidence, file: self.file.to_string(), line, column, symbol, title, message, suggestion: suggestion.to_string() });
     }
 
-    fn enter(&mut self, name: &syn::Ident) {
+    fn enter(&mut self, name: &syn::Ident, attrs: &[syn::Attribute]) {
         let (line, col) = pos(name.span());
-        self.stack.push(FnFacts { name: name.to_string(), file: self.file.to_string(), line, col, ..Default::default() });
+        let entry_attr = attrs.iter().any(|a| a.meta.to_token_stream().to_string().contains("entry_point"));
+        self.stack.push(FnFacts { name: name.to_string(), file: self.file.to_string(), line, col, entry_attr, ..Default::default() });
     }
 
     fn leave(&mut self) {
@@ -274,6 +278,9 @@ impl<'a> Scanner<'a> {
         if let Some(n) = self.expr_int(e) {
             if n > 0 && n < MIN_FEE_UMEC {
                 let strong = w.iter().any(|x| x == "tx" || x == "gas" || x == "min" || x == "network");
+                if !strong && !self.mec_ctx {
+                    return; // a generic `fee` constant in a file that never mentions mec/umec is not an ME network fee
+                }
                 self.push(
                     "ME005",
                     Severity::Medium,
@@ -334,7 +341,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if attrs_are_test(&i.attrs) {
             return;
         }
-        self.enter(&i.sig.ident);
+        self.enter(&i.sig.ident, &i.attrs);
         self.check_units(i.to_token_stream());
         visit::visit_item_fn(self, i);
         self.leave();
@@ -343,7 +350,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if attrs_are_test(&i.attrs) {
             return;
         }
-        self.enter(&i.sig.ident);
+        self.enter(&i.sig.ident, &i.attrs);
         self.check_units(i.to_token_stream());
         visit::visit_impl_item_fn(self, i);
         self.leave();
@@ -352,7 +359,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if attrs_are_test(&i.attrs) {
             return;
         }
-        self.enter(&i.sig.ident);
+        self.enter(&i.sig.ident, &i.attrs);
         visit::visit_trait_item_fn(self, i);
         self.leave();
     }
@@ -609,4 +616,11 @@ pub fn collect_consts(file: &syn::File, into: &mut HashMap<String, String>) {
         }
     }
     C(into).visit_file(file);
+}
+
+/// True when any identifier or string in the file has the word mec/umec (used to qualify weak ME005 hits).
+pub fn file_mentions_mec(file: &syn::File) -> bool {
+    let mut toks = vec![];
+    flatten(file.to_token_stream(), &mut toks);
+    toks.iter().any(|t| (t.is_ident || (t.is_lit && t.text.starts_with('"'))) && words(&t.text).iter().any(|w| w == "mec" || w == "umec" || w == "mecs"))
 }

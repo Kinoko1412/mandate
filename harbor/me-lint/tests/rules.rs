@@ -20,6 +20,21 @@ fn me001_flags_unchecked_did_address() {
     assert_eq!(rules(&r), vec!["ME001"]);
 }
 #[test]
+fn me001_severity_follows_call_path() {
+    let g = fixture("me001_gate");
+    let f = g.findings.iter().find(|f| f.rule == "ME001").expect("gate");
+    assert_eq!((f.severity, f.symbol.as_deref()), (me_lint::Severity::High, Some("check_owner")));
+    assert!(f.message.contains("APPROVAL GATE"));
+    let d = fixture("me001_display");
+    let f = d.findings.iter().find(|f| f.rule == "ME001").expect("display");
+    assert_eq!((f.severity, f.symbol.as_deref()), (me_lint::Severity::Medium, Some("query")));
+    assert!(f.message.contains("DISPLAY ONLY"));
+    let u = fixture("me001_bad");
+    let f = &u.findings[0];
+    assert_eq!(f.severity, me_lint::Severity::High);
+    assert_ne!(f.confidence, me_lint::Confidence::High);
+}
+#[test]
 fn me001_ok_wrapper_or_caller_compare() {
     assert!(fixture("me001_ok").findings.is_empty());
 }
@@ -98,5 +113,27 @@ fn kya_cw_has_me001() {
     }
     let r = lint_path(&p, &Options::default()).unwrap();
     let hits: Vec<_> = r.findings.iter().filter(|f| f.rule == "ME001").collect();
-    assert!(hits.iter().any(|f| f.symbol.as_deref() == Some("check_owner_me_id") && f.file.ends_with("contract.rs")), "{hits:?}");
+    let sev = |sym: &str| hits.iter().find(|f| f.symbol.as_deref() == Some(sym) && f.file.ends_with("contract.rs")).map(|f| (f.line, f.severity));
+    assert_eq!(sev("check_owner_me_id"), Some((109, me_lint::Severity::High)), "{hits:?}");
+    assert_eq!(sev("query"), Some((177, me_lint::Severity::Medium)), "{hits:?}");
+}
+
+#[test]
+fn library_crate_findings_are_downgraded() {
+    let r = fixture("lib_crate");
+    assert!(!r.findings.is_empty() && r.findings.iter().all(|f| f.rule == "ME003"));
+    assert!(r.findings.iter().all(|f| f.severity == me_lint::Severity::Medium && f.confidence == me_lint::Confidence::Low), "{:?}", r.findings);
+}
+#[test]
+fn cfg_test_module_files_are_ignored() {
+    assert!(fixture("test_mod").findings.is_empty());
+}
+#[test]
+fn generic_fee_without_mec_context_is_ignored() {
+    assert!(fixture("me005_app_fee").findings.is_empty());
+}
+#[test]
+fn non_cosmwasm_crate_is_skipped() {
+    let r = fixture("not_cosmwasm");
+    assert!(r.findings.is_empty() && r.files_scanned == 0);
 }

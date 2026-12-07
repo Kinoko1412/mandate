@@ -121,11 +121,13 @@ Each finding has rule code, severity, confidence, `file:line:col`, symbol, messa
 
 | code | severity | checks | fix |
 |---|---|---|---|
-| ME001 | high | A function queries `/metaearth.did.Query/Did` (directly or through a wrapper) and neither it nor the caller compares the returned `info.address` with the queried address. A re-issued DID can return another address's record. Reported at the call site; sub-accounts are not found by this query. | Compare `info.address` with the queried address and reject on mismatch. |
+| ME001 | high / medium | A function queries `/metaearth.did.Query/Did` (directly or through a wrapper) and neither it nor the caller compares the returned `info.address` with the queried address. A re-issued DID can return another address's record. Reported at the call site; severity follows the call path: reachable from `execute`/`instantiate`/`migrate`/`sudo`/`reply` = approval gate (high), only from `query` = display only (medium), untraceable = high with lower confidence. Sub-accounts are not found by this query. | Compare `info.address` with the queried address and reject on mismatch. |
 | ME002 | high | Stargate/gRPC path other than `/metaearth.did.Query/Did`, `/metaearth.wstaking.Query/FixedDeposit`, `/metaearth.wstaking.Query/Region` (the only 3 in me-hub `wasm_me_query.go`); a non-constant path is reported with low confidence. | Use a whitelisted path or built-in query. |
 | ME003 | high / medium | `f32`/`f64`, float literals, serde `untagged` / `flatten` / `deserialize_any` (these pull in float code), or float opcodes in `artifacts/*.wasm`. wasmvm 1.4.1 (CosmWasm < 1.5) rejects floats, while a recent `cosmwasm-check` still says OK. | Integer/`Decimal` math, typed structs, re-check the built wasm. |
 | ME004 | medium | `1_000_000`, `1e6`, `pow(6)` or `decimals = 6` in an item that also mentions mec/umec. MEC has 8 decimals (1 MEC = 1e8 umec). | Use `100_000_000`. |
 | ME005 | medium, low confidence | Hardcoded `*fee*` value (not bps/rate/limit) between 1 and 9999 umec; ME minimum fee is about 10000 umec. | Use at least 10_000 umec, keep configurable. |
+
+Scope: files of `#[cfg(test)] mod x;` modules, dirs `tests/ testing/ test-suite/ e2e/ ci/ target/`, and crates whose Cargo.toml has no cosmwasm-std are not analysed. Findings in library crates (no `cdylib`) are downgraded one level with low confidence (ME001 excepted); a generic `fee` constant (ME005) needs mec/umec in the same file unless its name says tx/gas/min/network. Measured false-positive rate on public contracts: see `H1_me-lint.md` section N1.
 
 Known limits: ME001 matches functions and calls by name (no type resolution) and counts any `==`/`!=` involving a `.address` field as a check; ME004/ME005 are heuristics (hence the confidence field). A clean run is not a proof of safety.
 

@@ -15,9 +15,41 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::Visit;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CrateKind {
+    Contract,
+    Library,
+    NotCosmwasm,
+}
+
+/// Nearest Cargo.toml at or above `dir` (not above `top`): cdylib = contract, cosmwasm-std without cdylib = library,
+/// no cosmwasm dependency = not a contract at all. No manifest (loose files, fixtures) counts as contract.
+fn crate_kind(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, CrateKind>) -> CrateKind {
+    if let Some(k) = cache.get(dir) {
+        return *k;
+    }
+    let k = match fs::read_to_string(dir.join("Cargo.toml")) {
+        Ok(t) if t.contains("[package]") => {
+            if t.contains("cdylib") {
+                CrateKind::Contract
+            } else if t.contains("cosmwasm-std") || t.contains("cosmwasm_std") || t.contains("cw-storage") {
+                CrateKind::Library
+            } else {
+                CrateKind::NotCosmwasm
+            }
+        }
+        _ => match dir.parent() {
+            Some(par) if dir != top && par.starts_with(top) => crate_kind(par, top, cache),
+            _ => CrateKind::Contract,
+        },
+    };
+    cache.insert(dir.to_path_buf(), k);
+    k
+}
+
 const MAX_FILES: usize = 2000;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
-const SKIP_DIRS: [&str; 5] = ["target", ".git", "node_modules", "tests", "benches"];
+const SKIP_DIRS: [&str; 12] = ["target", ".git", "node_modules", "tests", "benches", "testing", "test-suite", "test_suite", "test-helpers", "test_helpers", "e2e", "ci"];
 
 fn rel(root: &Path, p: &Path) -> String {
     let base = if root.is_file() { root.parent().unwrap_or(root) } else { root };
@@ -68,7 +100,7 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     }
 
     let mut parse_errors = vec![];
-    let mut parsed: Vec<(String, syn::File)> = vec![];
+    let mut parsed: Vec<(String, PathBuf, syn::File)> = vec![];
     for p in &rs {
         if fs::metadata(p).map(|m| m.len() > MAX_FILE_BYTES).unwrap_or(true) {
             parse_errors.push(format!("{}: skipped (unreadable or larger than {MAX_FILE_BYTES} bytes)", rel(target, p)));
@@ -76,22 +108,81 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
         }
         let src = fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
         match syn::parse_file(&src) {
-            Ok(f) => parsed.push((rel(target, p), f)),
+            Ok(f) => parsed.push((rel(target, p), p.clone(), f)),
             Err(e) => parse_errors.push(format!("{}: {e}", rel(target, p))),
         }
     }
 
+    // Drop modules declared as `#[cfg(test)] mod x;` (their files are never compiled into the contract).
+    let mut test_files: HashSet<PathBuf> = HashSet::new();
+    let mut test_dirs: Vec<PathBuf> = vec![];
+    for (_, p, f) in &parsed {
+        let dir = p.parent().unwrap_or(Path::new("."));
+        let stem = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        let base = if matches!(stem.as_str(), "lib" | "main" | "mod") { dir.to_path_buf() } else { dir.join(&stem) };
+        for it in &f.items {
+            if let syn::Item::Mod(m) = it {
+                if m.content.is_none() && scan::attrs_are_test(&m.attrs) {
+                    let n = m.ident.to_string();
+                    test_files.insert(base.join(format!("{n}.rs")));
+                    test_files.insert(base.join(&n).join("mod.rs"));
+                    test_dirs.push(base.join(&n));
+                }
+            }
+        }
+    }
+    let mut excluded_test_modules = 0usize;
+    parsed.retain(|(_, p, _)| {
+        let gone = test_files.contains(p) || test_dirs.iter().any(|d| p.starts_with(d));
+        excluded_test_modules += gone as usize;
+        !gone
+    });
+
+    // Classify each file by its crate manifest: contract (cdylib), library, or not CosmWasm at all (skipped).
+    let mut kinds: HashMap<String, CrateKind> = HashMap::new();
+    let mut cache: HashMap<PathBuf, CrateKind> = HashMap::new();
+    let top = if meta.is_dir() { target.to_path_buf() } else { target.parent().unwrap_or(Path::new(".")).to_path_buf() };
+    let mut not_cosmwasm = 0usize;
+    parsed.retain(|(name, p, _)| {
+        let k = crate_kind(p.parent().unwrap_or(Path::new(".")), &top, &mut cache);
+        if k == CrateKind::NotCosmwasm {
+            not_cosmwasm += 1;
+            return false;
+        }
+        kinds.insert(name.clone(), k);
+        true
+    });
+    if excluded_test_modules + not_cosmwasm > 0 {
+        parse_errors.push(format!("note: {excluded_test_modules} file(s) in #[cfg(test)] modules and {not_cosmwasm} file(s) of non-CosmWasm crates were not analysed"));
+    }
+
     let mut consts = HashMap::new();
-    for (_, f) in &parsed {
+    for (_, _, f) in &parsed {
         collect_consts(f, &mut consts);
     }
 
     let mut findings: Vec<Finding> = vec![];
     let mut facts: Vec<FnFacts> = vec![];
-    for (name, f) in &parsed {
-        let mut sc = Scanner::new(name, &consts);
+    for (name, _, f) in &parsed {
+        let mut sc = Scanner::new(name, &consts, scan::file_mentions_mec(f));
         sc.visit_file(f);
-        findings.append(&mut sc.out);
+        let lib = kinds.get(name) == Some(&CrateKind::Library);
+        for mut fi in std::mem::take(&mut sc.out) {
+            if lib && fi.rule != "ME001" {
+                // Library crates only matter if linked into a contract wasm: drop weak guesses, downgrade the rest.
+                if fi.confidence == Confidence::Low && (fi.rule == "ME002" || fi.rule == "ME003") {
+                    continue;
+                }
+                fi.severity = match fi.severity {
+                    Severity::High => Severity::Medium,
+                    Severity::Medium => Severity::Low,
+                    _ => Severity::Info,
+                };
+                fi.confidence = Confidence::Low;
+                fi.message.push_str(" [library crate: only matters if it is linked into a contract wasm]");
+            }
+            findings.push(fi);
+        }
         facts.append(&mut sc.facts);
     }
     findings.extend(me001(&facts));
@@ -146,9 +237,59 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    Gate,
+    Display,
+}
+
+/// Entry points are roots; edges into them are ignored (`.query()` method calls must not point at `fn query`).
+fn entry_kind(f: &FnFacts, attr_mode: bool) -> Option<Reach> {
+    if attr_mode && !f.entry_attr {
+        return None;
+    }
+    match f.name.as_str() {
+        "execute" | "instantiate" | "migrate" | "sudo" | "reply" => Some(Reach::Gate),
+        "query" => Some(Reach::Display),
+        _ => None,
+    }
+}
+
+/// Which entry-point kinds reach each function name via the by-name call graph.
+fn reachability(facts: &[FnFacts]) -> (HashSet<String>, HashSet<String>, bool) {
+    let attr_mode = facts.iter().any(|f| f.entry_attr && entry_kind(f, false).is_some());
+    let entries: Vec<(&FnFacts, Reach)> = facts.iter().filter_map(|f| entry_kind(f, attr_mode).map(|k| (f, k))).collect();
+    let mut by_name: HashMap<&str, Vec<&FnFacts>> = HashMap::new();
+    for f in facts {
+        by_name.entry(f.name.as_str()).or_default().push(f);
+    }
+    let entry_names: HashSet<&str> = entries.iter().map(|(f, _)| f.name.as_str()).collect();
+    let (mut gate, mut display) = (HashSet::new(), HashSet::new());
+    for (root, kind) in &entries {
+        let seen = if *kind == Reach::Gate { &mut gate } else { &mut display };
+        let mut stack = vec![root.name.clone()];
+        while let Some(n) = stack.pop() {
+            if !seen.insert(n.clone()) {
+                continue;
+            }
+            for f in by_name.get(n.as_str()).into_iter().flatten() {
+                for c in &f.calls {
+                    if by_name.contains_key(c.name.as_str()) && !entry_names.contains(c.name.as_str()) {
+                        stack.push(c.name.clone());
+                    }
+                }
+            }
+        }
+    }
+    (gate, display, !entries.is_empty())
+}
+
 /// ME001: a function that queries /metaearth.did.Query/Did is a "wrapper". A wrapper that never compares a
 /// `.address` field is unsafe, and every caller that does not compare either is reported at the call site.
+/// Severity follows the call path: reachable from execute/instantiate/migrate/sudo/reply = approval gate (high);
+/// only reachable from query = display only (medium); unknown = high with lower confidence.
 fn me001(facts: &[FnFacts]) -> Vec<Finding> {
+    let (gate, display, have_entries) = reachability(facts);
     let unsafe_wrappers: HashSet<&str> = facts.iter().filter(|f| f.mentions_did_path && !f.compares_address).map(|f| f.name.as_str()).collect();
     let mut out = vec![];
     let mut called: HashSet<&str> = HashSet::new();
@@ -157,17 +298,24 @@ fn me001(facts: &[FnFacts]) -> Vec<Finding> {
             if unsafe_wrappers.contains(c.name.as_str()) && c.name != f.name {
                 called.insert(c.name.as_str());
                 if !f.compares_address {
+                    let (severity, confidence, role) = if gate.contains(&f.name) {
+                        (Severity::High, Confidence::High, "APPROVAL GATE: reachable from an execute/instantiate/migrate/sudo/reply entry point, so a wrong record can let a payment or state change through.")
+                    } else if display.contains(&f.name) {
+                        (Severity::Medium, Confidence::High, "DISPLAY ONLY: reachable only from a query entry point, so the damage is a wrongly displayed ME ID status, not an approved action.")
+                    } else {
+                        (Severity::High, if have_entries { Confidence::Medium } else { Confidence::Low }, "UNKNOWN PATH: could not trace this function to an entry point, assuming it can gate an action.")
+                    };
                     out.push(Finding {
                         rule: "ME001",
-                        severity: Severity::High,
-                        confidence: Confidence::High,
+                        severity,
+                        confidence,
                         file: f.file.clone(),
                         line: c.line,
                         column: c.col,
                         symbol: Some(f.name.clone()),
                         title: "DID address not compared with queried address",
-                        message: format!("`{}` uses the result of the DID query `{}` (/metaearth.did.Query/Did) without comparing `info.address` to the address it queried. If the DID was re-issued, the record returned for address A can belong to address B (or to a different owner), so ACTIVE / KYC checks pass for the wrong account.", f.name, c.name),
-                        suggestion: format!("After the query add `if info.address != <queried address> {{ return Err(...) }}` (compare the same string you passed in), or make `{}` return an error itself when they differ. Note sub-accounts are not found by the Did query, so reject them explicitly.", c.name),
+                        message: format!("`{}` uses the result of the DID query `{}` (/metaearth.did.Query/Did) without comparing `info.address` to the address it queried. If the DID was re-issued, the record returned for address A can belong to address B, so ACTIVE / KYC data is read from the wrong account. {role}", f.name, c.name),
+                        suggestion: format!("After the query add `if info.address != <queried address> {{ return Err(...) }}` (compare the same string you passed in), or make `{}` return an error itself when they differ (one fix covers every call site). Note sub-accounts are not found by the Did query, so reject them explicitly.", c.name),
                     });
                 }
             }

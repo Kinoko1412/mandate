@@ -1,0 +1,6 @@
+[package]
+name = "fx-offchain"
+version = "0.1.0"
+
+[dependencies]
+cosmrs = "0.22"
