@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { DIRECTORY, EVENTS, NOW, OLD_CLIP_SHA, SEEN_BEFORE, mk } from './data.ts';
+import { DIRECTORY, EVENTS, NOW, mk } from './data.ts';
 import type { EventRec } from './data.ts';
 import { score } from './scoring.ts';
 import type { Commit, Score } from './scoring.ts';
@@ -76,10 +76,11 @@ export function App() {
   const [geocell, setGeocell] = useState('wsqqm3');
   const [bearing, setBearing] = useState(120);
   const [pitch, setPitch] = useState(0);
+  const [outside, setOutside] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [bought, setBought] = useState<Record<number, boolean>>({});
 
-  useEffect(() => { setMsg(null); }, [sel]);
+  useEffect(() => { setMsg(null); setOutside(false); }, [sel]);
   const onFile = async (f: File | null) => { setFile(f); setHash(f ? await sha256Hex(f) : ''); };
 
   const execMsg = { submit_witness: { event_id: ev.id, photo_sha256: hash || '<choose a photo>', geocell, bearing_deg: bearing, pitch_deg: pitch } };
@@ -87,7 +88,7 @@ export function App() {
   function submit() {
     const d = DIRECTORY[didIdx];
     if (!hash) return setMsg({ ok: false, text: 'Choose a photo first: its sha256 is computed in this browser; the photo never leaves it.' });
-    if (SEEN_BEFORE[hash]) return setMsg({ ok: false, text: `Flagged: this sha256 already appeared in an ${SEEN_BEFORE[hash]} (cross-event reuse is an indexer / UI check; the contract itself enforces the time window and one DID per event). No independent witness, score stays 0.` });
+    if (outside) return setMsg({ ok: false, text: 'Flagged outside_time_window: the block time is outside the event window. With a deposit the commit is recorded as forfeited, without a deposit it is rejected (Violation). Either way it is not counted.' });
     if (!d.did) return setMsg({ ok: false, text: 'Rejected (NoMeId): this account has no ME ID, so the commit does not count. Score unchanged.' });
     if (ev.commits.some((c) => c.did === d.did)) return setMsg({ ok: false, text: `Rejected (DuplicateDid): DID ${d.did} already witnessed this event.` });
     if (!geocell.startsWith(ev.geocell)) return setMsg({ ok: false, text: 'Objective violation (geocell_outside_event): with a deposit this would be forfeited.' });
@@ -130,7 +131,7 @@ export function App() {
           </div>
           <div class="card">
             <h2>Submit a witness commit</h2>
-            {ev.id === 1 && <p class="fine">Act 1 sample: <button class="lnk" onClick={() => setHash(OLD_CLIP_SHA)}>use the old clip's hash</button> (pretends this file was seen in an earlier event).</p>}
+            <label class="chk"><input type="checkbox" checked={outside} onChange={(e) => setOutside((e.target as HTMLInputElement).checked)} /> Commit time is outside the event window (e.g. an old clip submitted late)</label>
             <label>Photo (sha256 computed locally)<input type="file" accept="image/*" onChange={(e) => onFile((e.target as HTMLInputElement).files?.[0] ?? null)} /></label>
             <code class="hash">{hash || (file ? 'hashing...' : 'sha256: -')}</code>
             <div class="row">
