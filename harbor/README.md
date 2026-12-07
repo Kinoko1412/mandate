@@ -1,5 +1,15 @@
 # HARBOR base workspace
 
+## Start here (three entry points)
+
+Repository: https://github.com/Kinoko1412/mandate (private; reviewer access is granted on submission).
+
+| | What it is | Where to look | Time |
+|---|---|---|---|
+| **1. S1 Demo** | Witness Quorum: a browser demo (fictional scenario, simulated data, nothing is sent) of how independent ME-ID witnesses raise a trust score. Lives on branch `harbor/witness`. | [Source on branch `harbor/witness`](https://github.com/Kinoko1412/mandate/tree/harbor/witness/harbor-witness/web). Run: `cd harbor-witness/web && npm install && npm run dev` | 2 min |
+| **2. me-lint + MCP** | `me-lint` checks CosmWasm contracts for ME-specific mistakes (rules ME001-ME005); `me-mcp` exposes it to an AI client. | [me-mcp/QUICKSTART.md](me-mcp/QUICKSTART.md) (one Docker command, about 1 minute after the first build); rule table in [me-lint section below](#me-lint-me-contract-safety-checker) | 5 min |
+| **3. Mini program** | Proof to zero: a read-only ME ID lookup page for ME Pass (testnet). Outside ME Pass it opens in test mode. | https://proof-to-zero.pages.dev/ (try a regular browser, then paste any address starting with `me1`) | 1 min |
+
 Shared Rust foundation for the Meta Earth (ME) HARBOR hackathon: a typed ME testnet client and a
 stdio MCP server that exposes a few safe chain tools to an AI agent.
 

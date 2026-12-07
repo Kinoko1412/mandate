@@ -26,7 +26,14 @@ What `lint_contract` checks (details in `harbor/README.md`; a clean run is not a
 ## Prerequisites
 
 - Docker (any recent Docker Desktop / Engine), about 2 GB free disk for the build, 2 GB RAM.
-- The source: check out the repository and the commit named in the submission (this document does not carry a clone URL). Run every command below from its `harbor/` directory, which is the Docker build context.
+- The source (private repo; reviewer access is granted on submission):
+
+  ```sh
+  git clone --branch harbor/base https://github.com/Kinoko1412/mandate
+  cd mandate/harbor
+  ```
+
+  Run every command below from this `harbor/` directory, which is the Docker build context.
 - Optional, only for the verify script: Python 3.9+.
 - A contract directory to lint. This repo ships a fixture with two known ME001 findings:
   `me-lint/tests/fixtures/kya_cw_before/`.
