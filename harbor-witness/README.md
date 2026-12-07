@@ -7,7 +7,7 @@ Layout: `contract/` (CosmWasm, `witness-quorum`), `web/` (Vite + Preact demo, lo
 
 ## Reviewer 5-minute path
 
-Prerequisites: Docker (Docker Desktop or Docker Engine, verified with 29.x), Git, network access to Docker Hub and crates.io for the first build, about 2 GB free disk. Node.js 18+ is needed only for the optional web demo (step 3). The tests do not touch any network, key or testnet. Commands are POSIX shell (Git Bash on Windows, macOS, Linux). Measured on a Windows laptop with `rust:1-slim-bookworm` already pulled: step 2 takes about 30 s on a fresh cache (compiles all crates; allow a few minutes on a slow connection or the first image pull).
+Prerequisites: Docker (Docker Desktop or Docker Engine, verified with 29.x), Git, network access to Docker Hub and crates.io for the first build, about 2 GB free disk. Node.js 18+ is needed only for the optional web demo (step 3). The tests do not touch any network, key or testnet. Commands are POSIX shell (Git Bash on Windows, macOS, Linux). Measured on a Windows laptop with `rust:1-slim-bookworm` already pulled: step 2 takes about 30 s on a fresh cache (compiles all crates; allow a few minutes on a slow connection or the first image pull). Tested on Windows 11 (Git Bash and PowerShell, Docker Desktop); the Linux/macOS commands are written the same way but are untested.
 
 1. Clone and enter the branch (access is granted on submission):
    ```sh
