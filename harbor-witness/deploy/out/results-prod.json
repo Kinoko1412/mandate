@@ -1,0 +1,196 @@
+{
+  "chain": "mechain_400-1",
+  "steps": [
+    {
+      "step": "1 store_code (production build)",
+      "hash": "11130646359EEFCDD28518CDB658353EF94BCBFA9324A27ECD7262FE472AAC99",
+      "code": 0,
+      "gas": "28436208",
+      "height": "5719345",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719345",
+        "gas": "28436208"
+      }
+    },
+    {
+      "step": "2 instantiate (production, no TEST ONLY fields)",
+      "hash": "588031B55CC88B988BD7E17D2F3F79EC8DCAE4ADC465131D453708B9B2F1D865",
+      "code": 0,
+      "gas": "207265",
+      "height": "5719346",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719346",
+        "gas": "207265"
+      }
+    },
+    {
+      "step": "3 create_event (min_score 60)",
+      "hash": "DD8BA3F9EAE85BBBEC923640F02C38F7E62D634E716965DD39A47819A83629D6",
+      "code": 0,
+      "gas": "197460",
+      "height": "5719347",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719347",
+        "gas": "197460"
+      }
+    },
+    {
+      "step": "4 submit_witness (owner, real ME ID, sole witness)",
+      "hash": "CF0CD4BBD6AD4F590C08AE5F02178DB37AE6C5B1FDAE7E1DF2744E7B4AF95F3D",
+      "code": 0,
+      "gas": "215250",
+      "height": "5719348",
+      "ok": true,
+      "rest": {
+        "code": 0,
+        "height": "5719348",
+        "gas": "215250"
+      }
+    },
+    {
+      "step": "5 buy_license (buyer=seller, fixed gas 300000, once)",
+      "hash": "8FF7511D8DCAB715D94889356CB30DAA4CF1E442581BD92B27000940AF298347",
+      "code": 5,
+      "gas": "193429",
+      "height": "5719410",
+      "ok": false,
+      "rawLog": "failed to execute message; message index: 0: score 25 is below the event minimum 60: execute wasm contract failed",
+      "rest": {
+        "code": 5,
+        "height": "5719410",
+        "gas": "193429"
+      }
+    }
+  ],
+  "addresses": {
+    "owner": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+    "buyer": "me1kv3fdfgat9ezqzlt2h0ahcnqtqwnnslyap443a",
+    "buyerRole": "seller"
+  },
+  "wasmSha256": "01d8d902f43b063fb5efd96bc570b87758e1bd3b81d0c8d4294708ad03fc0194",
+  "balanceStart": {
+    "owner": "140536465",
+    "buyer": "234941016"
+  },
+  "ownerDid": {
+    "found": true,
+    "status": "DID_STATUS_ACTIVE",
+    "kyc": "KYC_LEVEL_ONE"
+  },
+  "estimate": {
+    "storeGasUsed": 28500346,
+    "totalUmecApprox": 851010
+  },
+  "codeId": "81",
+  "codeInfo": {
+    "code_id": "81",
+    "data_hash": "01D8D902F43B063FB5EFD96BC570B87758E1BD3B81D0C8D4294708AD03FC0194"
+  },
+  "contract": "me1mwzgmnulkgk4r5txrvr2ve3zvjdhxj09epvpwr5yeeqp4xqdsmfst44xas",
+  "windowEnd": 1796641701,
+  "score": {
+    "event_id": 1,
+    "real": {
+      "witnesses": 1,
+      "effective_witnesses": 1,
+      "headcount_points": 15,
+      "quality_points": 10,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 25,
+      "reasons": [
+        "single witness: corroboration is minimal"
+      ]
+    },
+    "combined": {
+      "witnesses": 1,
+      "effective_witnesses": 1,
+      "headcount_points": 15,
+      "quality_points": 10,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 25,
+      "reasons": [
+        "single witness: corroboration is minimal"
+      ]
+    }
+  },
+  "witnesses": {
+    "commits": [
+      {
+        "event_id": 1,
+        "witness": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+        "did": "2611270190602",
+        "did_address": "me1hxf7vagxkklc59wgs4h7nudc5ts0nrnrglaw7c",
+        "photo_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "geocell": "wsqqm3",
+        "bearing_deg": 10,
+        "pitch_deg": 0,
+        "committed_at": 1796641405,
+        "region_id": "me_earth",
+        "kyc_level": 1,
+        "issued_ymd_inferred": "261127",
+        "seniority_days_inferred": 10,
+        "points": 15,
+        "deposit": "0",
+        "deposit_claimed": false,
+        "status": "valid",
+        "violation": null
+      }
+    ]
+  },
+  "chainTimeAtBuy": 1796641705,
+  "buySimulate": {
+    "ok": false,
+    "error": "failed to execute message; message index: 0: score 25 is below the event minimum 60: execute wasm contract failed [CosmWasm/wasmd@v0.43.0/x/wasm/keeper/keeper.go:395] With gas wanted: '18446744073709551615' and gas used: '252680' "
+  },
+  "buyResult": {
+    "code": 5,
+    "rawLog": "failed to execute message; message index: 0: score 25 is below the event minimum 60: execute wasm contract failed"
+  },
+  "license": {
+    "paid": null,
+    "score_at_purchase": null
+  },
+  "scoreFinal": {
+    "event_id": 1,
+    "real": {
+      "witnesses": 1,
+      "effective_witnesses": 1,
+      "headcount_points": 15,
+      "quality_points": 10,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 25,
+      "reasons": [
+        "single witness: corroboration is minimal"
+      ]
+    },
+    "combined": {
+      "witnesses": 1,
+      "effective_witnesses": 1,
+      "headcount_points": 15,
+      "quality_points": 10,
+      "bearing_points": 0,
+      "region_points": 0,
+      "timing_points": 0,
+      "total": 25,
+      "reasons": [
+        "single witness: corroboration is minimal"
+      ]
+    }
+  },
+  "balanceEnd": {
+    "owner": "139720455",
+    "buyer": "234931016"
+  }
+}
