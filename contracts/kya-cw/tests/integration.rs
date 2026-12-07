@@ -321,3 +321,47 @@ fn agent_status_shows_no_me_id_when_record_address_differs() {
     assert!(s.owner_me_id.error.as_deref().unwrap_or("").contains("DID address mismatch"), "{:?}", s.owner_me_id.error);
     assert!(s.owner_me_id.did.is_none() && s.owner_me_id.status.is_none());
 }
+
+// ---- N15 security review: funds handling ----
+
+/// Tokens of another denom sent with deposit/instantiate could never be withdrawn (withdraw only pays `denom`).
+#[test]
+fn sec_deposit_of_other_denom_is_rejected() {
+    let mut e = setup(1, Some(("DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")));
+    let o = e.owner.clone();
+    e.app.init_modules(|router, _, storage| router.bank.init_balance(storage, &o, vec![cosmwasm_std::coin(1_000_000_000, DENOM), cosmwasm_std::coin(500, "uatom")])).unwrap();
+    let r = e.app.execute_contract(e.owner.clone(), e.contract.clone(), &ExecuteMsg::Deposit {}, &coins(500, "uatom"));
+    assert!(matches!(err_of(r), ContractError::Invalid { .. }));
+    assert_eq!(e.app.wrap().query_balance(&e.owner, "uatom").unwrap().amount.u128(), 500);
+    // the budget denom still works
+    e.app.execute_contract(e.owner.clone(), e.contract.clone(), &ExecuteMsg::Deposit {}, &coins(1_000, DENOM)).unwrap();
+}
+
+/// Funds attached to a message that does not take funds were silently kept by the contract.
+#[test]
+fn sec_nonpayable_messages_reject_funds() {
+    let mut e = setup(1, Some(("DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")));
+    grant(&mut e, None, 3600).unwrap();
+    let (a, o, s) = (e.agent.clone(), e.owner.clone(), e.seller.clone());
+    e.app.init_modules(|router, _, storage| router.bank.init_balance(storage, &a, coins(1_000, DENOM))).unwrap();
+    let spend = ExecuteMsg::Spend { to: s.to_string(), amount: Uint128::new(10), memo: Some("x".into()) };
+    assert!(matches!(err_of(e.app.execute_contract(a.clone(), e.contract.clone(), &spend, &coins(1_000, DENOM))), ContractError::Invalid { .. }));
+    assert_eq!(bal(&e, &a), 1_000);
+    let wd = ExecuteMsg::Withdraw { amount: Some(Uint128::new(1)) };
+    assert!(matches!(err_of(e.app.execute_contract(o.clone(), e.contract.clone(), &wd, &coins(5, DENOM))), ContractError::Invalid { .. }));
+    let rv = ExecuteMsg::Revoke { agent: a.to_string() };
+    assert!(matches!(err_of(e.app.execute_contract(o.clone(), e.contract.clone(), &rv, &coins(5, DENOM))), ContractError::Invalid { .. }));
+}
+
+/// `memo` is optional, but `memo: None` produced an empty `memo` attribute, which wasmd (and cw-multi-test) reject:
+/// every spend without a memo failed.
+#[test]
+fn sec_spend_without_memo_succeeds() {
+    let mut e = setup(1, Some(("DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")));
+    grant(&mut e, None, 3600).unwrap();
+    let s = e.seller.clone();
+    for memo in [None, Some(String::new()), Some("  ".to_string())] {
+        e.app.execute_contract(e.agent.clone(), e.contract.clone(), &ExecuteMsg::Spend { to: s.to_string(), amount: Uint128::new(10), memo }, &[]).unwrap();
+    }
+    assert_eq!(bal(&e, &s), 30);
+}

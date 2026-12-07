@@ -17,6 +17,7 @@ pub fn instantiate(deps: DepsMut, _env: Env, info: MessageInfo, msg: Instantiate
     if msg.min_kyc_level > 2 {
         return Err(ContractError::Invalid { msg: "min_kyc_level must be 0..=2".into() });
     }
+    only_denom(&info, &msg.denom)?;
     #[cfg(feature = "test-did-subject")]
     let did_subject = msg.did_subject.as_deref().map(|a| deps.api.addr_validate(a)).transpose()?;
     #[cfg(not(feature = "test-did-subject"))]
@@ -34,6 +35,7 @@ pub fn execute(deps: DepsMut, env: Env, info: MessageInfo, msg: ExecuteMsg) -> R
     match msg {
         ExecuteMsg::Grant { agent, per_tx_limit, period_limit, period_seconds, expires_at, allowed_recipients } => {
             let cfg = only_owner(deps.as_ref(), &info)?;
+            nonpayable(&info)?;
             let agent = deps.api.addr_validate(&agent)?;
             if per_tx_limit.is_zero() || period_limit.is_zero() || per_tx_limit > period_limit {
                 return Err(ContractError::Invalid { msg: "need 0 < per_tx_limit <= period_limit".into() });
@@ -67,6 +69,7 @@ pub fn execute(deps: DepsMut, env: Env, info: MessageInfo, msg: ExecuteMsg) -> R
         }
         ExecuteMsg::Revoke { agent } => {
             only_owner(deps.as_ref(), &info)?;
+            nonpayable(&info)?;
             let agent = deps.api.addr_validate(&agent)?;
             let mut m = MANDATES
                 .may_load(deps.storage, &agent)?
@@ -77,11 +80,13 @@ pub fn execute(deps: DepsMut, env: Env, info: MessageInfo, msg: ExecuteMsg) -> R
         }
         ExecuteMsg::Spend { to, amount, memo } => spend(deps, env, info, to, amount, memo),
         ExecuteMsg::Deposit {} => {
-            only_owner(deps.as_ref(), &info)?;
+            let cfg = only_owner(deps.as_ref(), &info)?;
+            only_denom(&info, &cfg.denom)?;
             Ok(Response::new().add_attribute("action", "deposit"))
         }
         ExecuteMsg::Withdraw { amount } => {
             let cfg = only_owner(deps.as_ref(), &info)?;
+            nonpayable(&info)?;
             let bal = deps.querier.query_balance(&env.contract.address, &cfg.denom)?.amount;
             let amt = amount.unwrap_or(bal);
             if amt > bal {
@@ -104,6 +109,24 @@ fn only_owner(deps: Deps, info: &MessageInfo) -> Result<Config, ContractError> {
     Ok(cfg)
 }
 
+/// Messages that do not take funds refuse them (they would otherwise stay in the contract unaccounted).
+fn nonpayable(info: &MessageInfo) -> Result<(), ContractError> {
+    if info.funds.is_empty() {
+        Ok(())
+    } else {
+        Err(ContractError::Invalid { msg: "this message takes no funds".into() })
+    }
+}
+
+/// Budget funds must be the budget denom only: `withdraw` can return nothing else.
+fn only_denom(info: &MessageInfo, denom: &str) -> Result<(), ContractError> {
+    if info.funds.iter().all(|c| c.denom == denom) {
+        Ok(())
+    } else {
+        Err(ContractError::Invalid { msg: format!("only {denom} is accepted as budget") })
+    }
+}
+
 /// 鏈上強制：店主要有 ACTIVE 的 ME ID，而且 KYC 等級夠
 fn check_owner_me_id(deps: Deps, cfg: &Config) -> Result<(), ContractError> {
     let subject = cfg.me_id_subject();
@@ -122,6 +145,7 @@ fn check_owner_me_id(deps: Deps, cfg: &Config) -> Result<(), ContractError> {
 
 fn spend(deps: DepsMut, env: Env, info: MessageInfo, to: String, amount: Uint128, memo: Option<String>) -> Result<Response, ContractError> {
     let cfg = CONFIG.load(deps.storage)?;
+    nonpayable(&info)?;
     let agent = info.sender;
     let to = deps.api.addr_validate(&to)?;
     if amount.is_zero() {
@@ -158,15 +182,19 @@ fn spend(deps: DepsMut, env: Env, info: MessageInfo, to: String, amount: Uint128
     m.spent_in_period += amount;
     m.total_spent += amount;
     MANDATES.save(deps.storage, &agent, &m)?;
-    Ok(Response::new()
+    let res = Response::new()
         .add_message(BankMsg::Send { to_address: to.to_string(), amount: vec![Coin { denom: cfg.denom, amount }] })
         .add_attribute("action", "spend")
         .add_attribute("agent", agent)
         .add_attribute("owner", cfg.owner)
         .add_attribute("to", to)
         .add_attribute("amount", amount)
-        .add_attribute("remaining_in_period", m.remaining())
-        .add_attribute("memo", memo.unwrap_or_default()))
+        .add_attribute("remaining_in_period", m.remaining());
+    // wasmd rejects an empty attribute value, so an absent/blank memo must not become `memo=""`
+    Ok(match memo.filter(|t| !t.trim().is_empty()) {
+        Some(t) => res.add_attribute("memo", t),
+        None => res,
+    })
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
