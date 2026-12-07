@@ -1,0 +1,36 @@
+   Compiling me-payment v0.1.0 (/work)
+warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binary instead
+ --> src/contract.rs:4:5
+  |
+4 |     to_binary, to_vec, BankMsg, Binary, Coin, ContractResult, Deps, DepsMut, Empty, Env,
+  |     ^^^^^^^^^
+  |
+  = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated function `cosmwasm_std::to_vec`: use to_json_vec instead
+ --> src/contract.rs:4:16
+  |
+4 |     to_binary, to_vec, BankMsg, Binary, Coin, ContractResult, Deps, DepsMut, Empty, Env,
+  |                ^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binary instead
+  --> src/contract.rs:72:13
+   |
+72 |             to_binary(&ConfigResponse {
+   |             ^^^^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::to_vec`: use to_json_vec instead
+   --> src/contract.rs:153:15
+    |
+153 |     let raw = to_vec(&req).map_err(|e| ContractError::DidQueryFailed(e.to_string()))?;
+    |               ^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::from_slice`: use from_json instead
+   --> src/contract.rs:160:43
+    |
+160 |     let resp: DidResponse = cosmwasm_std::from_slice(bin.as_slice())
+    |                                           ^^^^^^^^^^
+
+warning: `me-payment` (lib) generated 5 warnings
+    Finished `release` profile [optimized] target(s) in 2.27s
+wasm_build_exit=0

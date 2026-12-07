@@ -1,0 +1,5 @@
+(SendMessage to the same sub-agent) lint_contract output for your round-1 files (raw, unchanged):
+
+<raw JSON in runs/c_1/lint_round1.json>
+
+Fix what is a real problem and reply with the complete updated files in the same output format (still no tools, start with the MODEL: line).

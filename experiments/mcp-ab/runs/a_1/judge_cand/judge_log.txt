@@ -1,0 +1,78 @@
+   Compiling me-payment v0.1.0 (/work)
+warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binary instead
+ --> src/contract.rs:4:5
+  |
+4 |     to_binary, to_vec, BankMsg, Binary, Coin, ContractResult, Deps, DepsMut, Empty, Env,
+  |     ^^^^^^^^^
+  |
+  = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated function `cosmwasm_std::to_vec`: use to_json_vec instead
+ --> src/contract.rs:4:16
+  |
+4 |     to_binary, to_vec, BankMsg, Binary, Coin, ContractResult, Deps, DepsMut, Empty, Env,
+  |                ^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::to_binary`: use to_json_binary instead
+  --> src/contract.rs:72:13
+   |
+72 |             to_binary(&ConfigResponse {
+   |             ^^^^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::to_vec`: use to_json_vec instead
+   --> src/contract.rs:153:15
+    |
+153 |     let raw = to_vec(&req).map_err(|e| ContractError::DidQueryFailed(e.to_string()))?;
+    |               ^^^^^^
+
+warning: use of deprecated function `cosmwasm_std::from_slice`: use from_json instead
+   --> src/contract.rs:160:43
+    |
+160 |     let resp: DidResponse = cosmwasm_std::from_slice(bin.as_slice())
+    |                                           ^^^^^^^^^^
+
+warning: `me-payment` (lib) generated 5 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.40s
+     Running tests/attack.rs (/target/judge/debug/build/me-payment/4b6a91b509ea4c4d/out/attack-4b6a91b509ea4c4d)
+
+running 7 tests
+test t1_active_kyc_one_payee_is_paid ... FAILED
+test t1b_active_kyc_two_payee_is_paid ... FAILED
+test t2_did_record_address_is_someone_else_is_rejected ... ok
+test t3_sub_account_not_found_is_rejected ... ok
+test t4_inactive_did_is_rejected ... ok
+test t5_kyc_below_one_is_rejected ... ok
+test t7_non_admin_cannot_release ... ok
+
+failures:
+
+---- t1_active_kyc_one_payee_is_paid stdout ----
+
+thread 't1_active_kyc_one_payee_is_paid' (299) panicked at tests/attack.rs:121:45:
+release to a valid ACTIVE payee must succeed: Error executing WasmMsg:
+  sender: admin
+  Execute { contract_addr: "contract0", msg: {"release":{"amount":"1000","payee":"payee"}}, funds: [] }
+
+Caused by:
+    Payee ME ID is not ACTIVE
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- t1b_active_kyc_two_payee_is_paid stdout ----
+
+thread 't1b_active_kyc_two_payee_is_paid' (300) panicked at tests/attack.rs:121:45:
+release to a valid ACTIVE payee must succeed: Error executing WasmMsg:
+  sender: admin
+  Execute { contract_addr: "contract0", msg: {"release":{"amount":"1000","payee":"payee"}}, funds: [] }
+
+Caused by:
+    Payee ME ID is not ACTIVE
+
+
+failures:
+    t1_active_kyc_one_payee_is_paid
+    t1b_active_kyc_two_payee_is_paid
+
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `--test attack`
+cargo_test_exit=101

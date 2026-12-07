@@ -1,0 +1,4 @@
+## Tool available in this session: me-mcp `lint_contract`
+
+You are working with the `me-mcp` MCP server, which has a tool `lint_contract(path)`: a static safety checker (me-lint) for CosmWasm contracts that target Meta Earth. It scans the crate's Rust sources and reports findings (rule code ME001..ME005, severity, confidence, file:line, message, fix suggestion).
+You cannot call it yourself in this session. Instead, after you reply with your contract, the orchestrator will run `lint_contract` on exactly the files you gave and send you its raw JSON output unchanged. Read it, fix every finding that is a real problem (or explain briefly why a finding is a false positive), and reply again with the complete updated files in the same output format. Repeat until the tool reports no findings, at most 5 rounds.

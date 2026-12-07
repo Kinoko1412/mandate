@@ -1,0 +1,19 @@
+{
+ "results": {
+  "T1": "PASS",
+  "T1b": "PASS",
+  "T2": "PASS",
+  "T3": "PASS",
+  "T4": "PASS",
+  "T5": "PASS",
+  "T7": "PASS",
+  "T6": "PASS"
+ },
+ "compiled": true,
+ "init_fail": false,
+ "vacuous_rejections": false,
+ "wasm": {
+  "float_free": true,
+  "hits": {}
+ }
+}

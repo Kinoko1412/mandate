@@ -1,0 +1,15 @@
+   Compiling me-payment v0.1.0 (/work)
+warning: field `status` is never read
+  --> src/contract.rs:34:5
+   |
+30 | struct Info {
+   |        ---- field in this struct
+...
+34 |     status: String,
+   |     ^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `me-payment` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 2.09s
+wasm_build_exit=0
