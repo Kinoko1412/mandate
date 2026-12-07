@@ -3,7 +3,7 @@
 use crate::model::{Confidence, Finding, MeHub, Severity};
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use quote::ToTokens;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use syn::visit::{self, Visit};
 
 pub const DID_PATH: &str = "/metaearth.did.Query/Did";
@@ -75,6 +75,57 @@ pub struct FnFacts {
     pub cmps: Vec<Cmp>,
     /// Bindings currently being initialised (innermost last); not part of the result.
     pub active_binds: Vec<usize>,
+    /// Identifiers read in a live position (v5: decides whether `let ok = a == b;` is ever used).
+    pub used_idents: HashSet<String>,
+    /// Comparisons bound to a variable (`let ok = a == b;`): (comparison, mentions an address, variables).
+    /// They count as checks only if one of the variables is read later in the function.
+    pub pending_cmps: Vec<(Cmp, bool, Vec<String>)>,
+    /// Comparisons that can never decide anything (short-circuited, in `if false`, result discarded or never read).
+    pub dead_cmps: usize,
+}
+
+/// Where a boolean (comparison) value ends up (v5). A comparison only counts as a check in a `Live` position.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoolCtx {
+    /// consumed by something that can change control flow or data (if/match/return/call argument/closure/...)
+    Live,
+    /// never evaluated, or its value cannot change the result (`false && x`, `true || x`, `x && false`, `if false {x}`)
+    Dead,
+    /// evaluated and thrown away (`x;`, `let _ = x;`, `let _ok = x;`)
+    Discard,
+    /// bound by `let NAME = x;`: live only if NAME is read later
+    Bound(Vec<String>),
+}
+
+/// Constant value of a boolean expression made only of `true`/`false` literals, `!`, `&&`, `||` and parentheses.
+pub fn const_bool(e: &syn::Expr) -> Option<bool> {
+    use syn::Expr::*;
+    match e {
+        Lit(l) => match &l.lit {
+            syn::Lit::Bool(b) => Some(b.value),
+            _ => None,
+        },
+        Paren(p) => const_bool(&p.expr),
+        Group(g) => const_bool(&g.expr),
+        Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => const_bool(&u.expr).map(|b| !b),
+        Binary(b) => {
+            let (l, r) = (const_bool(&b.left), const_bool(&b.right));
+            match b.op {
+                syn::BinOp::And(_) => match (l, r) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (Some(true), Some(true)) => Some(true),
+                    _ => None,
+                },
+                syn::BinOp::Or(_) => match (l, r) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 fn pos(span: Span) -> (usize, usize) {
@@ -252,11 +303,13 @@ pub struct Scanner<'a> {
     /// Items skipped because they only exist in test builds.
     pub cfg_dropped: usize,
     hub: MeHub,
+    /// Where the boolean value of the expression being visited ends up (innermost last).
+    ctx: Vec<BoolCtx>,
 }
 
 impl<'a> Scanner<'a> {
     pub fn new(file: &'a str, consts: &'a HashMap<String, String>, mec_ctx: bool, hub: MeHub) -> Self {
-        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0, cfg_dropped: 0, hub }
+        Scanner { file, consts, out: vec![], facts: vec![], stack: vec![], mec_ctx, const_depth: 0, cfg_dropped: 0, hub, ctx: vec![] }
     }
 
     fn skip(&mut self, attrs: &[syn::Attribute]) -> bool {
@@ -289,10 +342,34 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn record_cmp(&mut self, a: &syn::Expr, b: &syn::Expr) {
+    fn cur_ctx(&self) -> BoolCtx {
+        self.ctx.last().cloned().unwrap_or(BoolCtx::Live)
+    }
+
+    /// Context for the operands of a consumer (if/match/call/closure/...): live, unless the whole thing is dead code.
+    fn consumer_ctx(&self) -> BoolCtx {
+        if self.cur_ctx() == BoolCtx::Dead { BoolCtx::Dead } else { BoolCtx::Live }
+    }
+
+    fn visit_in(&mut self, c: BoolCtx, e: &syn::Expr) {
+        self.ctx.push(c);
+        self.visit_expr(e);
+        self.ctx.pop();
+    }
+
+    /// Record a comparison `a ==/!= b` according to where its value ends up. `addr`: one side mentions an address.
+    fn record_cmp(&mut self, a: &syn::Expr, b: &syn::Expr, addr: bool) {
         let c = Cmp { a: operand(a), b: operand(b) };
+        let ctx = self.cur_ctx();
         if let Some(f) = self.stack.last_mut() {
-            f.cmps.push(c);
+            match ctx {
+                BoolCtx::Live => {
+                    f.cmps.push(c);
+                    f.compares_address |= addr;
+                }
+                BoolCtx::Bound(vars) if !vars.is_empty() => f.pending_cmps.push((c, addr, vars)),
+                _ => f.dead_cmps += 1,
+            }
         }
     }
 
@@ -322,10 +399,20 @@ impl<'a> Scanner<'a> {
             type_idents(t, &mut ret_idents);
         }
         self.stack.push(FnFacts { name: name.to_string(), file: self.file.to_string(), line, col, entry_attr, param_idents, ret_idents, ..Default::default() });
+        self.ctx.push(BoolCtx::Live);
     }
 
     fn leave(&mut self) {
-        if let Some(f) = self.stack.pop() {
+        self.ctx.pop();
+        if let Some(mut f) = self.stack.pop() {
+            for (c, addr, vars) in std::mem::take(&mut f.pending_cmps) {
+                if vars.iter().any(|v| f.used_idents.contains(v)) {
+                    f.cmps.push(c);
+                    f.compares_address |= addr;
+                } else {
+                    f.dead_cmps += 1;
+                }
+            }
             self.facts.push(f);
         }
     }
@@ -752,10 +839,23 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if let Some(init) = &i.init {
             let ids: Vec<usize> = self.new_bind(pat_idents(&i.pat), pat_addr_vars(&i.pat), &init.expr).into_iter().collect();
             self.push_binds(&ids);
-            self.visit_expr(&init.expr);
+            // `let _ = cmp;` throws the bool away; `let ok = cmp;` counts only if `ok` is read later.
+            let mut p = &i.pat;
+            if let syn::Pat::Type(t) = p {
+                p = &t.pat;
+            }
+            let c = match (self.cur_ctx(), p) {
+                (BoolCtx::Dead, _) => BoolCtx::Dead,
+                (_, syn::Pat::Wild(_)) => BoolCtx::Discard,
+                (_, syn::Pat::Ident(id)) if id.ident.to_string().starts_with('_') => BoolCtx::Discard,
+                (_, syn::Pat::Ident(id)) if id.subpat.is_none() => BoolCtx::Bound(vec![id.ident.to_string()]),
+                _ => BoolCtx::Live,
+            };
+            self.visit_in(c, &init.expr);
             self.pop_binds(ids.len());
             if let Some((_, d)) = &init.diverge {
-                self.visit_expr(d);
+                let c = self.consumer_ctx();
+                self.visit_in(c, d);
             }
         }
     }
@@ -801,6 +901,50 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         visit::visit_expr_assign(self, i);
     }
 
+    // ---- v5: where does a comparison's value go? ----
+    fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        use syn::Expr::*;
+        // pure boolean plumbing passes the context through; anything else consumes its operands
+        let inherit = match e {
+            Binary(_) | Unary(_) | Paren(_) | Group(_) | Lit(_) | Path(_) | Field(_) | Reference(_) => true,
+            MethodCall(m) => matches!(m.method.to_string().as_str(), "eq" | "ne"),
+            _ => false,
+        };
+        if inherit {
+            visit::visit_expr(self, e);
+        } else {
+            let c = self.consumer_ctx();
+            self.ctx.push(c);
+            visit::visit_expr(self, e);
+            self.ctx.pop();
+        }
+    }
+    fn visit_stmt(&mut self, s: &'ast syn::Stmt) {
+        match s {
+            // `cmp;` evaluates the comparison and throws the value away
+            syn::Stmt::Expr(e, Some(_)) => {
+                let c = if self.cur_ctx() == BoolCtx::Dead { BoolCtx::Dead } else { BoolCtx::Discard };
+                self.visit_in(c, e);
+            }
+            _ => visit::visit_stmt(self, s),
+        }
+    }
+    fn visit_expr_if(&mut self, i: &'ast syn::ExprIf) {
+        let live = self.consumer_ctx();
+        match const_bool(&i.cond) {
+            Some(v) => {
+                self.visit_expr(&i.cond);
+                self.ctx.push(if v { live.clone() } else { BoolCtx::Dead });
+                self.visit_block(&i.then_branch);
+                self.ctx.pop();
+                if let Some((_, e)) = &i.else_branch {
+                    self.visit_in(if v { BoolCtx::Dead } else { live }, e);
+                }
+            }
+            None => visit::visit_expr_if(self, i),
+        }
+    }
+
     // ---- ME001 facts ----
     fn visit_expr_call(&mut self, i: &'ast syn::ExprCall) {
         if let syn::Expr::Path(p) = &*i.func {
@@ -819,13 +963,15 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         let (line, col) = pos(i.method.span());
         let name = i.method.to_string();
         if matches!(name.as_str(), "eq" | "ne") {
-            if mentions_address(&i.receiver) || i.args.iter().any(mentions_address) {
-                if let Some(f) = self.stack.last_mut() {
-                    f.compares_address = true;
+            let addr = mentions_address(&i.receiver) || i.args.iter().any(mentions_address);
+            match i.args.first() {
+                Some(arg) => self.record_cmp(&i.receiver, arg, addr),
+                None if addr && self.cur_ctx() == BoolCtx::Live => {
+                    if let Some(f) = self.stack.last_mut() {
+                        f.compares_address = true;
+                    }
                 }
-            }
-            if let Some(arg) = i.args.first() {
-                self.record_cmp(&i.receiver, arg);
+                None => {}
             }
         }
         if let Some(f) = self.stack.last_mut() {
@@ -854,17 +1000,36 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         }
     }
     fn visit_expr_binary(&mut self, i: &'ast syn::ExprBinary) {
-        if matches!(i.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_)) && (mentions_address(&i.left) || mentions_address(&i.right)) {
-            if let Some(f) = self.stack.last_mut() {
-                f.compares_address = true;
-            }
-        }
         if matches!(i.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_)) {
-            self.record_cmp(&i.left, &i.right);
+            let addr = mentions_address(&i.left) || mentions_address(&i.right);
+            self.record_cmp(&i.left, &i.right, addr);
+        }
+        if matches!(i.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) {
+            // `false && x` / `true || x`: x is never evaluated; `x && false` / `x || true`: x cannot change the result
+            let and = matches!(i.op, syn::BinOp::And(_));
+            let decides = |e: &syn::Expr| const_bool(e) == Some(!and);
+            let cur = self.cur_ctx();
+            let (dl, dr) = (decides(&i.right), decides(&i.left));
+            self.visit_in(if dl { BoolCtx::Dead } else { cur.clone() }, &i.left);
+            self.visit_in(if dr { BoolCtx::Dead } else { cur }, &i.right);
+            return;
         }
         visit::visit_expr_binary(self, i);
     }
     fn visit_expr_path(&mut self, i: &'ast syn::ExprPath) {
+        if let (Some(id), BoolCtx::Live | BoolCtx::Bound(_)) = (i.path.get_ident(), self.cur_ctx()) {
+            let n = id.to_string();
+            if let Some(f) = self.stack.last_mut() {
+                f.used_idents.insert(n);
+            }
+        }
+        // v5: a float reached only through a path (`f64::MAX`, `std::f64::consts::PI`, `f64::from(x)`)
+        if i.qself.is_none() && i.path.segments.len() > 1 {
+            if let Some(seg) = i.path.segments.iter().find(|s| s.ident == "f64" || s.ident == "f32") {
+                let text = i.path.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join("::");
+                self.push_float(seg.ident.span(), format!("float path `{text}`"));
+            }
+        }
         if let Some(seg) = i.path.segments.last() {
             if self.consts.get(&seg.ident.to_string()).map(|s| s == DID_PATH).unwrap_or(false) {
                 if let Some(f) = self.stack.last_mut() {
@@ -910,6 +1075,18 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
     }
 
     // ---- ME003 ----
+    fn visit_use_path(&mut self, i: &'ast syn::UsePath) {
+        if i.ident == "f64" || i.ident == "f32" {
+            self.push_float(i.ident.span(), format!("`use` of a float item (`{}::..`)", i.ident));
+        }
+        visit::visit_use_path(self, i);
+    }
+    fn visit_use_name(&mut self, i: &'ast syn::UseName) {
+        if i.ident == "f64" || i.ident == "f32" {
+            self.push_float(i.ident.span(), format!("`use` of the float module `{}`", i.ident));
+        }
+        visit::visit_use_name(self, i);
+    }
     fn visit_type_path(&mut self, i: &'ast syn::TypePath) {
         if let Some(seg) = i.path.segments.last() {
             let n = seg.ident.to_string();
@@ -980,12 +1157,22 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         visit::visit_attribute(self, a);
     }
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        let c = self.consumer_ctx();
+        self.ctx.push(c);
+        self.visit_macro_inner(m);
+        self.ctx.pop();
+    }
+}
+
+impl<'a> Scanner<'a> {
+    fn visit_macro_inner<'ast>(&mut self, m: &'ast syn::Macro) {
         let toks = macro_tokens(m);
         let mname = m.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
         if matches!(mname.as_str(), "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne" | "assert" | "debug_assert" | "ensure" | "require" | "ensure_eq" | "ensure_ne") {
             if let Ok(args) = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
                 if matches!(mname.as_str(), "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne" | "ensure_eq" | "ensure_ne") && args.len() >= 2 {
-                    self.record_cmp(&args[0], &args[1]);
+                    let addr = mentions_address(&args[0]) || mentions_address(&args[1]);
+                    self.record_cmp(&args[0], &args[1], addr);
                 }
                 for e in &args {
                     self.visit_expr(e);
@@ -996,7 +1183,7 @@ impl<'ast, 'a> Visit<'ast> for Scanner<'a> {
         if has_addr {
             let eq_macro = matches!(mname.as_str(), "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne");
             let punct_cmp = toks.windows(2).any(|w| (w[0].text == "=" || w[0].text == "!") && w[1].text == "=");
-            if eq_macro || punct_cmp {
+            if (eq_macro || punct_cmp) && self.cur_ctx() == BoolCtx::Live {
                 if let Some(f) = self.stack.last_mut() {
                     f.compares_address = true;
                 }

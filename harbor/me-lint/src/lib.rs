@@ -31,6 +31,60 @@ struct CrateInfo {
     harness: bool,
     /// Crate directory relative to the lint target (for the `dropped` report).
     rel: String,
+    /// Package name (normalised: `_` -> `-`).
+    name: String,
+    /// Normal (non-dev, non-build) dependency package names, normalised.
+    deps: Vec<String>,
+    /// Has cosmwasm-std but was skipped for off-chain signals (cw-orch, tokio, src/main.rs, ...).
+    offchain: bool,
+    /// v5: off-chain-signalled crate that a contract crate in the target depends on (name of one such contract).
+    linked_from: Option<String>,
+}
+
+fn norm_crate(n: &str) -> String {
+    n.trim().trim_matches('"').replace('_', "-")
+}
+
+/// Package names listed in `[dependencies]`, `[dependencies.NAME]` and `[target.'cfg(..)'.dependencies]`
+/// (not dev- or build-dependencies). A `package = "x"` rename gives `x`.
+fn manifest_deps(t: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut in_deps = false;
+    let mut table_dep: Option<usize> = None;
+    for raw in t.lines() {
+        let ln = raw.split('#').next().unwrap_or("").trim();
+        if ln.is_empty() {
+            continue;
+        }
+        if ln.starts_with('[') {
+            let sec = ln.trim_matches(|c| c == '[' || c == ']').trim();
+            table_dep = None;
+            in_deps = sec == "dependencies" || (sec.starts_with("target.") && sec.ends_with(".dependencies"));
+            if let Some(name) = sec.strip_prefix("dependencies.") {
+                out.push(norm_crate(name));
+                table_dep = Some(out.len() - 1);
+            }
+            continue;
+        }
+        let package = ln.split_once("package").and_then(|(_, r)| r.trim_start().strip_prefix('=')).and_then(|r| r.trim().strip_prefix('"')).and_then(|r| r.split('"').next()).map(norm_crate);
+        if let Some(k) = table_dep {
+            if ln.starts_with("package") {
+                if let Some(p) = package {
+                    out[k] = p;
+                }
+            }
+            continue;
+        }
+        if in_deps {
+            if let Some((key, _)) = ln.split_once('=') {
+                let key = key.trim().split('.').next().unwrap_or("").trim().trim_matches('"');
+                if !key.is_empty() {
+                    out.push(package.unwrap_or_else(|| norm_crate(key)));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn any_rs_contains(dir: &Path, needle: &str, depth: usize) -> bool {
@@ -75,6 +129,7 @@ fn crate_kind(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, CrateInfo>) -
             let name = t.lines().find_map(|l| l.trim().strip_prefix("name").map(|r| r.trim_start_matches([' ', '=', '"']).trim_end_matches('"').to_string())).unwrap_or_default();
             let testish = is_testish(&name) || is_testish(&rel_dir);
             let has_cw = t.contains("cosmwasm-std") || t.contains("cosmwasm_std") || t.contains("cw-storage");
+            let mut offchain_skip = false;
             let kind = if !has_cw {
                 CrateKind::NotCosmwasm
             } else if t.contains("cdylib") && any_rs_contains(dir, "entry_point", 0) {
@@ -85,14 +140,15 @@ fn crate_kind(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, CrateInfo>) -
                     || ["tokio", "clap", "cw-orch", "cw_orch", "reqwest", "tonic", "cosmrs"]
                         .iter()
                         .any(|d| deps.lines().any(|ln| (ln.starts_with(&format!("{d} ")) || ln.starts_with(&format!("{d}=")) || ln.starts_with(&format!("{d}."))) && !ln.contains("optional")));
+                offchain_skip = offchain;
                 if offchain { CrateKind::NotCosmwasm } else { CrateKind::Library }
             };
             let harness = t.split("[dev-dependencies]").next().map(|d| d.contains("cw-multi-test") || d.contains("cw_multi_test")).unwrap_or(false);
-            CrateInfo { kind, testish, harness, rel: rel_dir.replace('\\', "/") }
+            CrateInfo { kind, testish, harness, rel: rel_dir.replace('\\', "/"), name: norm_crate(&name), deps: manifest_deps(&t), offchain: offchain_skip, linked_from: None }
         }
         _ => match dir.parent() {
             Some(par) if dir != top && par.starts_with(top) => crate_kind(par, top, cache),
-            _ => CrateInfo { kind: CrateKind::Contract, testish: false, harness: false, rel: String::new() },
+            _ => CrateInfo { kind: CrateKind::Contract, testish: false, harness: false, rel: String::new(), name: String::new(), deps: vec![], offchain: false, linked_from: None },
         },
     };
     cache.insert(dir.to_path_buf(), k.clone());
@@ -268,8 +324,19 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     let mut cache: HashMap<PathBuf, CrateInfo> = HashMap::new();
     let top = if meta.is_dir() { target.to_path_buf() } else { target.parent().unwrap_or(Path::new(".")).to_path_buf() };
     let mut not_cosmwasm = 0usize;
-    parsed.retain(|(name, p, _)| {
-        let k = crate_kind(p.parent().unwrap_or(Path::new(".")), &top, &mut cache);
+    let file_kinds: Vec<CrateInfo> = parsed.iter().map(|(_, p, _)| crate_kind(p.parent().unwrap_or(Path::new(".")), &top, &mut cache)).collect();
+    // v5: a crate skipped for off-chain signals (cw-orch etc.) is still linked into the wasm when a contract crate in
+    // the target depends on it, directly or through other crates of the target (normal dependencies only).
+    let linked = linked_offchain(&file_kinds);
+    let mut file_kinds = file_kinds.into_iter();
+    parsed.retain(|(name, _, _)| {
+        let mut k = file_kinds.next().expect("one kind per parsed file");
+        if k.kind == CrateKind::NotCosmwasm && k.offchain {
+            if let Some(c) = linked.get(&k.name) {
+                k.kind = CrateKind::Library;
+                k.linked_from = Some(c.clone());
+            }
+        }
         if k.kind == CrateKind::NotCosmwasm {
             not_cosmwasm += 1;
             return false;
@@ -292,7 +359,7 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
     for (name, _, f) in &parsed {
         let mut sc = Scanner::new(name, &consts, scan::file_mentions_mec(f), opts.me_hub);
         sc.visit_file(f);
-        let info = kinds.get(name).cloned().unwrap_or(CrateInfo { kind: CrateKind::Contract, testish: false, harness: false, rel: String::new() });
+        let info = kinds.get(name).cloned().unwrap_or(CrateInfo { kind: CrateKind::Contract, testish: false, harness: false, rel: String::new(), name: String::new(), deps: vec![], offchain: false, linked_from: None });
         let lib = info.kind == CrateKind::Library;
         for mut fi in std::mem::take(&mut sc.out) {
             if lib && fi.rule != "ME001" {
@@ -306,6 +373,9 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
                     _ => Severity::Info,
                 };
                 fi.confidence = Confidence::Low;
+                if let Some(c) = &info.linked_from {
+                    fi.message.push_str(&format!(" [crate has off-chain signals (e.g. cw-orch) but contract crate `{c}` depends on it, so it is linked into that wasm]"));
+                }
                 fi.message.push_str(" [library crate: only matters if it is linked into a contract wasm]");
             }
             findings.push(fi);
@@ -399,6 +469,40 @@ pub fn lint_path(target: &Path, opts: &Options) -> Result<Report, String> {
         findings,
         summary,
     })
+}
+
+/// Off-chain-signalled crates (by package name) reachable from a contract crate through normal dependencies of crates
+/// inside the target, mapped to the name of one contract that reaches them.
+fn linked_offchain(kinds: &[CrateInfo]) -> HashMap<String, String> {
+    let mut by_name: HashMap<&str, &CrateInfo> = HashMap::new();
+    for k in kinds {
+        if !k.name.is_empty() {
+            by_name.entry(k.name.as_str()).or_insert(k);
+        }
+    }
+    let mut out: HashMap<String, String> = HashMap::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for root in kinds.iter().filter(|k| k.kind == CrateKind::Contract && !k.name.is_empty()) {
+        if !seen.insert(root.name.as_str()) {
+            continue;
+        }
+        let mut stack: Vec<&str> = root.deps.iter().map(|d| d.as_str()).collect();
+        let mut visited: HashSet<&str> = HashSet::new();
+        while let Some(n) = stack.pop() {
+            if !visited.insert(n) {
+                continue;
+            }
+            let Some(k) = by_name.get(n) else { continue };
+            if k.kind == CrateKind::NotCosmwasm && !k.offchain {
+                continue; // plain Rust crate without cosmwasm-std: still skipped, do not walk through it
+            }
+            if k.offchain {
+                out.entry(k.name.clone()).or_insert_with(|| root.name.clone());
+            }
+            stack.extend(k.deps.iter().map(|d| d.as_str()));
+        }
+    }
+    out
 }
 
 #[derive(Clone, Copy, PartialEq)]
