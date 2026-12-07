@@ -5,6 +5,28 @@ See the report `H2_見證法定數v2.md` for design, scoring formula, adversaria
 
 Layout: `contract/` (CosmWasm, `witness-quorum`), `web/` (Vite + Preact demo, local simulation), `deploy/` (testnet deploy script), `docker.sh` (Rust in a container).
 
+## Reviewer 5-minute path
+
+1. Clone and enter the branch (access is granted on submission):
+   ```sh
+   git clone -b harbor/witness https://github.com/Kinoko1412/mandate.git && cd mandate/harbor-witness
+   ```
+2. Run the tests (Docker only; both builds, see below):
+   ```sh
+   ./docker.sh "cargo test && cargo test --features test-only-witness"
+   ```
+3. Optional, see the demo: `cd web && npm install && npm run dev` (fictional scenario, simulated data, nothing is sent).
+4. On-chain record (ME testnet, code id 74; full list in `deploy/out/results.json`, recorded before the N15 license-timing change):
+   - contract `me1qt3gc92yfvdcrz8t3hur3yv8elqfxen6pfa0qquj54r68af354asjt5fjy`
+   - create_event tx `793A0C2DC26C72A625E534E19A92009AAA247B3C59673A79636DEAD4829BF95B`
+   - buy_license tx `A5C85148683B91D875218F4D71B7BC7AE6E623EE626CF243D8545D0046F21196`
+
+me-lint lives on branch `harbor/base`; the CI workflow of this branch checks it out and scans `contract/` with it.
+
+CI workflow included (manual trigger): `.github/workflows/ci.yml` runs `cargo test` (default and `--features test-only-witness`), the cosmwasm optimizer 0.15.1 build with sha256 in the job summary, `cosmwasm-check` 1.4.x and a me-lint self-scan. It only runs when started by hand (`workflow_dispatch`); nothing runs on push or pull request.
+
+License: TBD by the team before submission.
+
 ## Two builds: production vs testnet demo
 
 | | default (production) | `--features test-only-witness` (testnet demo build only) |
@@ -29,6 +51,7 @@ wasm: build with `cosmwasm/optimizer:0.15.1` (Rust 1.75, wasmvm 1.4 compatible, 
 - `buy_license` is accepted only **after** the window has ended (`block time > window_end`), when the score can no longer change. The buyer pays exactly `license_price`; it is split by witness points together with any forfeited deposits; integer-division dust goes to the event creator.
 - A valid witness gets its own deposit back with `claim_deposit` once the window has ended, whether or not a license was sold.
 - Forfeited deposits that no license sale has paid out go to the event creator with `claim_forfeit`, after `window_end + refund_grace_seconds` (set at instantiate, default 86400 = 24h, at most 30 days). A sale before then pays them to the valid witnesses instead. Nothing stays locked in the contract.
+- Forfeited deposits of late commits that arrive after a license was sold are claimable by the event creator after the refund grace period (default 24h).
 - Messages that do not take funds (`instantiate`, `create_event`, `claim_deposit`, `claim_forfeit`) refuse attached funds.
 
 ## Known limitations

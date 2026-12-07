@@ -1,0 +1,138 @@
+# CI for harbor/witness. MANUAL TRIGGER ONLY (workflow_dispatch): nothing runs on push, pull_request or schedule.
+# Every job has timeout-minutes and a concurrency group so usage stays bounded if someone starts it.
+#
+# Jobs
+#   test      cargo test for harbor-witness/contract: default build and --features test-only-witness
+#   wasm      cosmwasm/optimizer 0.15.1 -> witness_quorum wasm (production build, feature OFF),
+#             sha256 in the job summary, cosmwasm-check 1.4.x
+#   me-lint   self-scan. me-lint lives on branch harbor/base, not here, so this job checks out
+#             harbor/base of the same repository into _base/, builds me-lint from it, and scans
+#             harbor-witness/contract. (GITHUB_TOKEN can read the same private repo.)
+name: ci
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-test-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            harbor-witness/contract/target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('harbor-witness/contract/Cargo.lock') }}
+          restore-keys: cargo-test-${{ runner.os }}-
+      - name: cargo test (default = production build)
+        working-directory: harbor-witness/contract
+        run: cargo test --locked
+      - name: cargo test (--features test-only-witness = testnet demo build)
+        working-directory: harbor-witness/contract
+        run: cargo test --locked --features test-only-witness
+
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-wasm-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      # cosmwasm-check 1.4 pulls in old wasmer; with a newer Rust it fails to link (__rust_probestack), so pin 1.80
+      - uses: dtolnay/rust-toolchain@1.80
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cosmwasm-check
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/optimizer-cache
+          key: cargo-wasm-${{ runner.os }}-check1.4-${{ hashFiles('harbor-witness/contract/Cargo.lock') }}
+          restore-keys: cargo-wasm-${{ runner.os }}-check1.4-
+      - name: cosmwasm/optimizer 0.15.1 (production build)
+        working-directory: harbor-witness/contract
+        run: |
+          mkdir -p "$HOME/optimizer-cache/target" "$HOME/optimizer-cache/registry"
+          docker run --rm -v "$PWD":/code \
+            -v "$HOME/optimizer-cache/target":/target \
+            -v "$HOME/optimizer-cache/registry":/usr/local/cargo/registry \
+            cosmwasm/optimizer:0.15.1
+          sudo chown -R "$(id -u)" artifacts
+          ls -l artifacts
+      - name: sha256 to job summary
+        working-directory: harbor-witness/contract
+        run: |
+          {
+            echo '### witness wasm (cosmwasm/optimizer 0.15.1, production build)'
+            echo '```'
+            sha256sum artifacts/*.wasm
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: install cosmwasm-check 1.4.x
+        run: |
+          if ! command -v cosmwasm-check >/dev/null; then
+            cargo install cosmwasm-check --version '~1.4' --locked
+          fi
+          cosmwasm-check --version
+      - name: cosmwasm-check (wasmvm 1.4 capabilities)
+        run: |
+          cosmwasm-check --available-capabilities iterator,staking,stargate,cosmwasm_1_1,cosmwasm_1_2,cosmwasm_1_3,cosmwasm_1_4 harbor-witness/contract/artifacts/*.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: witness-wasm
+          path: |
+            harbor-witness/contract/artifacts/*.wasm
+            harbor-witness/contract/artifacts/checksums.txt
+
+  me-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-me-lint-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout harbor/base (source of me-lint)
+        uses: actions/checkout@v4
+        with:
+          ref: harbor/base
+          path: _base
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            _base/harbor/target
+          key: cargo-lint-${{ runner.os }}-${{ hashFiles('_base/harbor/Cargo.lock') }}
+          restore-keys: cargo-lint-${{ runner.os }}-
+      - name: build me-lint from harbor/base
+        working-directory: _base/harbor
+        run: cargo build --release --locked -p me-lint
+      - name: me-lint self-scan of harbor-witness/contract (fails on findings of severity high)
+        run: |
+          _base/harbor/target/release/me-lint --format human --fail-on high harbor-witness/contract | tee lint.txt
+          {
+            echo '### me-lint self-scan: harbor-witness/contract'
+            echo '```'
+            cat lint.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

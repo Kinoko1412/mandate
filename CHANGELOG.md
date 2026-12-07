@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## HARBOR contest period, branch `harbor/witness` (since `256e9dd`, the BEACON submission snapshot)
+
+Compiled from `git log 256e9dd..HEAD` (16 commits). Entries below the horizontal rule are older, pre-contest history and are kept unchanged. This branch does not contain me-lint, me-mcp or me-client; those live on `harbor/base`.
+
+### Witness contract (`harbor-witness/contract`)
+- `aa873b3` Witness Quorum v2 contract (scoring, DID address check, TEST ONLY slots, payout) with 12 integration tests.
+- `31c4da2` adversarial tests; one photo hash per event; the payer cannot be a witness.
+- `6a68cd4` TEST ONLY slots behind cargo feature `test-only-witness` (off by default); README; tests for both configurations.
+- `bfdda8b` license only after the window ends; unsold forfeits go to the creator after a grace period (N15 Q2, Q3).
+- `4870a91` docs: money flow and timing, known limitations (front-running, self-dealing), roadmap commit-reveal (N15 Q1, Q8).
+
+### Witness web demo and deploy script (`harbor-witness/web`, `harbor-witness/deploy`)
+- `0f9c5f0` Preact demo UI, testnet deploy script and results, lockfile fix for optimizer 0.15.1.
+- `6bcf2ac` act 1 becomes old-photo-as-today at a polling station; persistent FICTIONAL DEMO SCENARIO banner.
+- `526e679` act 1 shows only what the contract judges (no old-footage detection claim).
+- `af538e0` act 1 = uncorroborated viral clip vs act 3; outside-window checkbox moved to act 2.
+- `73c6b84` label simulated data; on-chain 73/60 footnote with the `buy_license` tx.
+- `883b871` how-to line, glossary, score maxima, clearer simulated labels, on-chain record card, mobile layout fixes.
+- `c679967` mask ME ID numbers on screen by default; `?fulldid=1` shows the full number.
+- `d69ae24` act 2 checkbox hint, compare card on acts 1-3, collapsible notices on phones (J6, J7).
+- `96db819` Buy license only after the event window closes (N15 Q3), in the web demo and the deploy script.
+- `4129535` production-build testnet run script and results (code 81, 25/60 below threshold).
+
+### Security review fixes (N15)
+- `d4f96f0` witness: `instantiate` and `claim_deposit` refuse attached funds.
+
+---
+
 ## Day 4 — Evidence Agent + Four-act Demo + Trust P1 覆驗（2026-08-27，branch `feature/agent-demo-integration`）
 
 Draft PR [#6](https://github.com/1qaz0726-star/mandate/pull/6) 為對 **`main` 的累積型 Draft PR**（已含 Day 1–4）；PR #3／#4／#5 亦 target `main`、內容已涵蓋、**均未 merge**（#4 `55ac373` ≈ `b4a8bef`）。Runtime commits（git 記錄 **2026-08-24～25**）：`b4a8bef`、`635baf7`、`9b2e6ab`、`b712df2`；瀏覽器資源 `c1d4ec6`。部署：https://mandate.1qaz0726.workers.dev（Version ID `6178232c-8ebf-4d0a-ab0f-814af9719ee0`）。8/28 建議 merge **#6** 並關閉舊 PR。
