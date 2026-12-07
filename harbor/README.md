@@ -148,6 +148,8 @@ Static analysis of a CosmWasm contract crate for pitfalls specific to Meta Earth
 Rust sources are parsed with `syn` (AST, not regex); built wasm under `artifacts/*.wasm` is scanned with `wasmparser`.
 It never touches the network.
 
+Demo video and screenshots were recorded with v4 (binary e28a6a2a…); current rules are v5 (v5-frozen, binary 23049dd5…).
+
 ```sh
 # inside the container (mount the repo so the contract is visible):
 EXTRA_MOUNTS="-v C:/src/mandate-harbor-base:/repo:ro" ./docker.sh "cargo run -q --release -p me-lint -- /repo/contracts/kya-cw"
@@ -160,15 +162,15 @@ Each finding has rule code, severity, confidence, `file:line:col`, symbol, messa
 
 | code | severity | checks | fix |
 |---|---|---|---|
-| ME001 | high / medium | A function queries `/metaearth.did.Query/Did` (directly or through a wrapper) and neither it nor the caller compares the returned `info.address` with the queried address. A re-issued DID can return another address's record. Reported at the call site; severity follows the call path: reachable from `execute`/`instantiate`/`migrate`/`sudo`/`reply` = approval gate (high), only from `query` = display only (medium), untraceable = high with lower confidence. Sub-accounts are not found by this query. | Compare `info.address` with the queried address and reject on mismatch. |
+| ME001 | high / medium | A function queries `/metaearth.did.Query/Did` (directly or through a wrapper) and neither it nor the caller compares the returned `info.address` with the queried address. A re-issued DID can return another address's record. Reported at the call site; severity follows the call path: reachable from `execute`/`instantiate`/`migrate`/`sudo`/`reply` = approval gate (high), only from `query` = display only (medium), untraceable = high with lower confidence. Since v5 only a comparison whose result is used (`if`, `match`, `return`, function argument, closure, assert-style macro) counts; constant short-circuits (`false && x`, `true \|\| x`, `x && false`, `x \|\| true`), `if false {..}` branches and discarded results (`x;`, `let _ = x;`, a `let ok = x;` that is never read) do not. Sub-accounts are not found by this query. | Compare `info.address` with the queried address and reject on mismatch. |
 | ME002 | high | Stargate/gRPC path outside the me-hub whitelist (`wasm_me_query.go`, v2.0.20): `Did` and `Region` always; `FixedDeposit` only up to v2.0.19; `FixedDepositForSctPrompt` only from v2.0.20. By default both versions are checked and a path valid on one version only is MEDIUM with both situations explained; `--me-hub-version 2.0.19\|2.0.20` (MCP `me_hub_version`) picks one. A non-constant path is reported with low confidence. | Use a whitelisted path or built-in query. |
-| ME003 | high / medium | `f32`/`f64`, float literals, serde `untagged` / `flatten` / `deserialize_any` (these pull in float code), or float opcodes in `artifacts/*.wasm`. wasmvm 1.4.1 (CosmWasm < 1.5) rejects floats, while a recent `cosmwasm-check` still says OK. | Integer/`Decimal` math, typed structs, re-check the built wasm. |
+| ME003 | high / medium | `f32`/`f64`, float literals, a float path segment (v5: `f64::MAX`, `std::f64::consts::PI`, `f64::from_bits`, `use std::f64::..`; not in const initialisers or `cfg(test)`), serde `untagged` / `flatten` / `deserialize_any` (these pull in float code), or float opcodes in `artifacts/*.wasm`. wasmvm 1.4.1 (CosmWasm < 1.5) rejects floats, while a recent `cosmwasm-check` still says OK. | Integer/`Decimal` math, typed structs, re-check the built wasm. |
 | ME004 | medium | `1_000_000`, `1e6`, `pow(6)` or `decimals = 6` in an item that also mentions mec/umec. MEC has 8 decimals (1 MEC = 1e8 umec). | Use `100_000_000`. |
 | ME005 | medium, low confidence | Hardcoded `*fee*` value (not bps/rate/limit) between 1 and 9999 umec; ME minimum fee is about 10000 umec. | Use at least 10_000 umec, keep configurable. |
 
-Scope: files of `#[cfg(test)] mod x;` modules, dirs `tests/ testing/ test-suite/ e2e/ ci/ target/`, and crates whose Cargo.toml has no cosmwasm-std are not analysed. Findings in library crates (no `cdylib`) are downgraded one level with low confidence (ME001 excepted); a generic `fee` constant (ME005) needs mec/umec in the same file unless its name says tx/gas/min/network. Measured false-positive rate on public contracts: see `H1_me-lint.md` section N1.
+Scope: files of `#[cfg(test)] mod x;` modules, dirs `tests/ testing/ test-suite/ e2e/ ci/ target/`, and crates whose Cargo.toml has no cosmwasm-std are not analysed. Findings in library crates (no `cdylib`) are downgraded one level with low confidence (ME001 excepted); since v5, a crate classified as off-chain is still analysed, as a library, when a contract crate depends on it (normal dependencies only, followed through workspace, path and renamed `package =` entries); a generic `fee` constant (ME005) needs mec/umec in the same file unless its name says tx/gas/min/network. Measured false-positive rate on public contracts: see `H1_me-lint.md` section N1.
 
-Known limits: ME001 matches functions and calls by name (no type resolution) and counts any `==`/`!=` involving a `.address` field as a check; ME004/ME005 are heuristics (hence the confidence field). A clean run is not a proof of safety.
+Known limits: ME001 matches functions and calls by name (no type resolution) and counts a used `==`/`!=` involving a `.address` field as a check; the dead-comparison check is syntactic, so a named constant flag (`const CHECK: bool = false`), `cfg!(..)`, an empty branch (`if a != b {}`) or `debug_assert*` is still not caught. ME002 does not tell whether a path string runs locally: gRPC paths sent to another chain over ICA are flagged too (the 15 false positives on the fifth held-out corpus), and local queries made through generated Querier wrappers or paths in attribute arguments are missed. ME004/ME005 are heuristics (hence the confidence field). A clean run is not a proof of safety.
 
 ### MCP tool `lint_contract(path)`
 
@@ -182,3 +184,18 @@ Smoke test over stdio (initialize, tools/list, one lint call, one refused path):
 - Test/mock-named crates are dropped from the findings (listed in `dropped.test_crates`); a test-named crate that is a real contract (cdylib + `#[entry_point]`, not a cw-multi-test harness) stays at info. `--include-test-crates` keeps them at info.
 - cargo-generate templates (`cargo-generate.toml` or `{{...}}` outside strings) are reported in `skipped_templates`, not as parse errors.
 - ME001 binds the comparison to the DID record variable (let / if-let / match / closure / destructuring), including typed wrapper structs (`record_address`) and locals derived from `info.address`.
+
+### v5 notes (tag `v5-frozen` = 8914cf2, binary sha256 `23049dd5d6775b43e8f9a92df9ac96aa03ee95d074c9bd3fc1ce96d79eefad80`)
+
+- ME001: dead or unused comparisons no longer count as an address check (see the rule table). The `if false && <address check>` mutation of the Witness Quorum contract, missed by v4, is now reported (`[HIGH] ME001 src/contract.rs:211:27 (submit_witness)`).
+- ME003: floats reached only through a path (`f64::consts`, `f64::MAX`, `from_bits`) are reported; off-chain-classified crates that a contract depends on are analysed as libraries.
+- Frozen rules vs fresh corpora (labelled by us; each version was frozen before meeting a fresh corpus, scanned once; earlier numbers are kept as-is):
+
+| rules | corpus | contracts | findings |
+|---|---|---|---|
+| v2 (a79f25e) | 2nd | 164 | 81 hits, 44 false positives |
+| v3 (c9f3ff2) | 3rd | 88 | 12 at low or above: 10 TP, 2 FP (+63 info hits, all in test crates) |
+| v4-frozen (4548db7) | 4th | 82 | 6: 5 TP, 1 dynamic, 0 FP |
+| v5-frozen (8914cf2) | 5th | 64 | 26: 10 TP, 15 FP, 1 dynamic; precision 40% (95% CI 23–59%). All 15 FP have one cause: gRPC paths sent to another chain over ICA, flagged as local Stargate queries |
+
+ME001/ME004/ME005 did not fire on public held-out corpora; they are validated on synthetic fixtures and our own contract.
