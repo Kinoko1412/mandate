@@ -44,3 +44,15 @@ label.chk { display:flex; gap:6px; align-items:center; } label.chk input { width
 .cmp p { margin:4px 0; } .cmp .bad { color:#ff8a80; } .cmp .good { color:var(--real); }
 .chip.sim { background:#c084fc; color:#1e0b2b; }
 .cmp a { color:var(--acc); } .cmp details { margin-top:4px; } .cmp .hash { word-break:break-all; }
+
+.howto { margin:0 0 8px; font-size:14px; }
+@media (max-width: 600px) {
+  main, header { padding-left:12px; padding-right:12px; }
+  .row { grid-template-columns:1fr 1fr; } .row > label:first-child { grid-column:1 / -1; }
+  input, select, button.primary, aside .ev { min-height:44px; font-size:16px; }
+  .legend, .fine, .sub, label { font-size:13px; }
+}
+.gloss { margin:0 0 8px; color:var(--mut); } .gloss summary { cursor:pointer; color:var(--acc); } .gloss p { margin:6px 0 0; }
+.filepick { display:flex; gap:8px; align-items:center; margin-top:3px; color:var(--tx); font-size:13px; }
+main > *, .card { min-width:0; } body { overflow-x:hidden; }
+.msg { overflow-wrap:anywhere; }

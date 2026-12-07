@@ -78,9 +78,12 @@ export function App() {
   const [pitch, setPitch] = useState(0);
   const [outside, setOutside] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const msgRef = useRef<HTMLParagraphElement>(null);
   const [bought, setBought] = useState<Record<number, boolean>>({});
 
   useEffect(() => { setMsg(null); setOutside(false); }, [sel]);
+  useEffect(() => { if (msg) msgRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [msg]);
   const onFile = async (f: File | null) => { setFile(f); setHash(f ? await sha256Hex(f) : ''); };
 
   const execMsg = { submit_witness: { event_id: ev.id, photo_sha256: hash || '<choose a photo>', geocell, bearing_deg: bearing, pitch_deg: pitch } };
@@ -94,7 +97,7 @@ export function App() {
     if (!geocell.startsWith(ev.geocell)) return setMsg({ ok: false, text: 'Objective violation (geocell_outside_event): with a deposit this would be forfeited.' });
     const c: Commit = mk(d.did, { kyc: d.kyc, test_only: d.test_only, region: d.region, bearing_deg: bearing, pitch_deg: pitch, geocell, photo_sha256: hash, committed_at: NOW + 30 * (ev.commits.length + 1), witness: 'me1you...' });
     setEvents(events.map((e) => (e.id === ev.id ? { ...e, commits: [...e.commits, c] } : e)));
-    setMsg({ ok: true, text: `Accepted: DID ${d.did} (${d.label}), ${c.points} points${d.test_only ? ' - TEST ONLY' : ''}. Local simulation, no transaction was sent.` });
+    setMsg({ ok: true, text: `Accepted: DID ${d.did} (${d.label}), ${c.points} points (its share when payout is split)${d.test_only ? ' - TEST ONLY' : ''}. The corroboration score is in the right-hand panel (below on a phone). Local simulation, no transaction was sent.` });
   }
 
   const totalPts = ev.commits.reduce((s, c) => s + c.points, 0);
@@ -104,6 +107,10 @@ export function App() {
     <div class="app">
       <header>
         <h1>Witness Quorum <span>v2</span></h1>
+        <p class="howto"><b>What this is:</b> a demo of how many unrelated, ME-verified people photographing the same event raise a trust score. <b>What to do:</b> 1) read Act 1 and its score, 2) press Simulate commit below (pick any photo), 3) compare with Act 3. Nothing is sent anywhere.</p>
+        <details class="gloss"><summary>Terms in plain words</summary>
+          <p><b>commit</b>: one witness's signed claim "I photographed this event". <b>geocell</b>: a short code for the map square. <b>Bearing / Pitch</b>: the compass direction and tilt of the camera. <b>sha256</b>: a fingerprint of the photo, made in your browser; the photo is not uploaded. <b>ME ID / DID</b>: the number of a person's identity on Meta Earth. <b>umec</b>: the smallest unit of the MEC token (test money here). <b>corroborated</b>: enough independent witnesses to reach the score threshold.</p>
+        </details>
         <div class="fict">FICTIONAL DEMO SCENARIO: an invented election-day polling-station vote-count dispute. No real election, place or person.</div>
         <div class="banner">TEST ONLY (testnet demo build only; the production build has no such slots): the team holds 1 real ME ID. Witnesses marked T use borrowed public DIDs and are not independent humans. Their score is shown separately.</div>
       </header>
@@ -128,12 +135,15 @@ export function App() {
             <h2>{ev.title} {ev.simulated && <span class="chip sim">SIMULATED</span>}</h2>
             <p class="note">{ev.note}</p>
             <Radar ev={ev} />
-            <div class="legend"><i class="r" /> real ME ID <i class="t" /> TEST ONLY (borrowed DID). Dot position = where the camera stood, line = viewing direction.</div>
+            <div class="legend"><i class="r" /> R = ME ID witness{ev.simulated ? ' (simulated in this act; the team holds only 1 real ME ID)' : ''} <i class="t" /> T = TEST ONLY (borrowed DID). Dot position = where the camera stood, line = viewing direction.</div>
           </div>
           <div class="card">
             <h2>Submit a witness commit</h2>
             {ev.id === 2 && <label class="chk"><input type="checkbox" checked={outside} onChange={(e) => setOutside((e.target as HTMLInputElement).checked)} /> Commit time is outside the event window (small example: shows outside_time_window)</label> }
-            <label>Photo (sha256 computed locally)<input type="file" accept="image/*" onChange={(e) => onFile((e.target as HTMLInputElement).files?.[0] ?? null)} /></label>
+            <label>Photo (a fingerprint is made in your browser; the photo is not uploaded)
+              <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onFile((e.target as HTMLInputElement).files?.[0] ?? null)} />
+              <span class="filepick"><button type="button" class="primary" onClick={() => fileRef.current?.click()}>Choose photo</button> <span>{file ? file.name : 'No photo chosen (required)'}</span></span>
+            </label>
             <code class="hash">{hash || (file ? 'hashing...' : 'sha256: -')}</code>
             <div class="row">
               <label>Witness ME ID (simulated lookup)
@@ -145,25 +155,26 @@ export function App() {
               <label>Bearing<input type="number" min="0" max="359" value={bearing} onInput={(e) => setBearing(+(e.target as HTMLInputElement).value)} /></label>
               <label>Pitch<input type="number" min="-90" max="90" value={pitch} onInput={(e) => setPitch(+(e.target as HTMLInputElement).value)} /></label>
             </div>
+            {ev.onchain && <p class="fine">This is the recorded testnet run. The form below is a local simulation only and sends nothing; the recorded transaction is linked in the On-chain record card.</p>}
             <pre class="json">{JSON.stringify(execMsg, null, 1)}</pre>
             <button class="primary" onClick={submit}>Simulate commit</button>
-            {msg && <p class={'msg ' + (msg.ok ? 'ok' : 'bad')}>{msg.text}</p>}
+            {msg && <p ref={msgRef} class={'msg ' + (msg.ok ? 'ok' : 'bad')}>{msg.text}</p>}
           </div>
         </section>
         <section class="right">
           <div class="card">
             <h2>Independent corroboration score {ev.simulated && <span class="chip sim">SIMULATED</span>}</h2>
             {sAll.total < ev.min_score ? <div class="uncorr">UNCORROBORATED<small>score {sAll.total} &lt; threshold {ev.min_score}</small></div> : <div class="corr">CORROBORATED<small>score {sAll.total} &gt;= threshold {ev.min_score}</small></div>}
-            <Gauge label="Real witnesses" s={sReal} />
+            <Gauge label={ev.simulated ? 'Non-test witnesses (simulated in this act)' : 'Real witnesses'} s={sReal} />
             {hasTest && <Gauge label="TEST ONLY witnesses" s={sTest} tag="TEST ONLY" />}
             <Gauge label={hasTest ? 'Combined (includes TEST ONLY)' : 'Combined'} s={sAll} tag={hasTest ? 'TEST ONLY' : undefined} />
             <table class="bd">
               <tbody>
-                <tr><td>Headcount ({sAll.effective_witnesses} effective)</td><td>{sAll.headcount_points}</td></tr>
-                <tr><td>Quality (level + DID age*)</td><td>{sAll.quality_points}</td></tr>
-                <tr><td>Viewpoint diversity</td><td>{sAll.bearing_points}</td></tr>
-                <tr><td>Region diversity</td><td>{sAll.region_points}</td></tr>
-                <tr><td>Time tightness</td><td>{sAll.timing_points}</td></tr>
+                <tr><td>Headcount ({sAll.effective_witnesses} effective)</td><td>{sAll.headcount_points} / 60</td></tr>
+                <tr><td>Quality (level + DID age*)</td><td>{sAll.quality_points} / 20</td></tr>
+                <tr><td>Viewpoint diversity</td><td>{sAll.bearing_points} / 10</td></tr>
+                <tr><td>Region diversity</td><td>{sAll.region_points} / 5</td></tr>
+                <tr><td>Time tightness</td><td>{sAll.timing_points} / 5</td></tr>
               </tbody>
             </table>
             {sAll.reasons.map((r) => <p class="reason">{r}</p>)}
@@ -173,14 +184,19 @@ export function App() {
             <div class="card cmp"><h2>Compare with Act 3 <span class="chip sim">SIMULATED</span></h2>
               <p>This clip (simulated): <b>{sAll.total}</b> / {ev.min_score}: <b class="bad">UNCORROBORATED</b></p>
               <p>Act 3 &middot; simulated {a3.commits.length} witnesses &middot; <b>{t}/{a3.min_score}</b>: <b class="good">CORROBORATED</b></p>
-              <p class="fine">On-chain run (testnet, code 74): 1 real + 2 TEST ONLY &rarr; <b>73/60</b>. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a>
-                <details><summary>full hash</summary><code class="hash">{ONCHAIN_BUY_TX}</code></details></p>
+              <p class="fine">On-chain run (testnet, code 74): 1 real + 2 TEST ONLY &rarr; <b>73/60</b>. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a></p>
+                <details><summary>full hash</summary><code class="hash">{ONCHAIN_BUY_TX}</code></details>
             </div>); })()}
+          {ev.onchain && (
+            <div class="card cmp"><h2>On-chain record <span class="chip chain">on testnet</span></h2>
+              <p class="fine">The recorded testnet run (code 74): 1 real + 2 TEST ONLY witnesses, score 73/60. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a></p>
+              <details><summary>full hash</summary><code class="hash">{ONCHAIN_BUY_TX}</code></details>
+            </div>)}
           <div class="card">
             <h2>License and payout</h2>
             <p>Price {ev.price} umec | min score {ev.min_score}</p>
             <button class="primary" disabled={!sellable || bought[ev.id]} onClick={() => setBought({ ...bought, [ev.id]: true })}>
-              {bought[ev.id] ? 'License bought (simulated)' : sellable ? 'Buy license' : 'Score too low to sell'}
+              {bought[ev.id] ? 'License bought (simulated)' : sellable ? 'Buy license (local simulation)' : 'Score too low to sell'}
             </button>
             {bought[ev.id] && (
               <table class="bd">
