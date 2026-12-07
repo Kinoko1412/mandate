@@ -34,6 +34,10 @@ pub fn instantiate(deps: DepsMut, _env: Env, info: MessageInfo, msg: Instantiate
     if msg.min_kyc_level > 2 {
         return invalid("min_kyc_level must be 0..=2");
     }
+    if !info.funds.is_empty() {
+        // nothing records instantiate funds, so no code path could ever pay them out
+        return invalid("instantiate takes no funds");
+    }
     #[cfg(feature = "test-only-witness")]
     let slots = {
         if msg.test_only_subjects.len() > MAX_TEST_ONLY {
@@ -366,6 +370,9 @@ fn buy_license(deps: DepsMut, _env: Env, info: MessageInfo, event_id: u64) -> Re
 
 fn claim_deposit(deps: DepsMut, env: Env, info: MessageInfo, event_id: u64) -> Result<Response, ContractError> {
     let cfg = CONFIG.load(deps.storage)?;
+    if !info.funds.is_empty() {
+        return invalid("claim_deposit takes no funds");
+    }
     let ev = EVENTS.may_load(deps.storage, event_id)?.ok_or(ContractError::EventNotFound { id: event_id })?;
     if env.block.time.seconds() <= ev.window_end {
         return Err(ContractError::WindowNotEnded {});

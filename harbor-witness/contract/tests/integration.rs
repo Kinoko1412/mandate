@@ -676,3 +676,30 @@ fn prod_b1_buyer_who_is_a_witness_is_rejected() {
     let r = e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::BuyLicense { event_id: 1 }, &coins(1000, DENOM));
     assert!(matches!(err(r), ContractError::BuyerIsWitness { .. }));
 }
+
+// ---- N15 security review: funds that no code path can pay out ----
+
+/// claim_deposit and instantiate kept attached funds without recording them anywhere: locked for good.
+#[test]
+fn sec_claim_deposit_and_instantiate_refuse_funds() {
+    let mut e = setup(500, vec![]);
+    create(&mut e, 1000, 0);
+    e.table.borrow_mut().insert("wit1".into(), did("2501010000001", "KYC_LEVEL_TWO"));
+    submit(&mut e, "wit1", 0, "wsqq", 500).unwrap();
+    e.app.update_block(|b| b.time = Timestamp::from_seconds(NOW + 7200));
+    let r = e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &coins(7, DENOM));
+    assert!(matches!(err(r), ContractError::Invalid { .. }));
+    e.app.execute_contract(a("wit1"), e.c.clone(), &ExecuteMsg::ClaimDeposit { event_id: 1 }, &[]).unwrap();
+    assert_eq!(e.app.wrap().query_balance(e.c.to_string(), DENOM).unwrap().amount.u128(), 0);
+
+    let id = e.app.store_code(Box::new(ContractWrapper::new(execute, instantiate, query)));
+    let msg = InstantiateMsg {
+        denom: DENOM.into(),
+        min_kyc_level: 1,
+        deposit: Uint128::zero(),
+        #[cfg(feature = "test-only-witness")]
+        test_only_subjects: vec![],
+    };
+    let r = e.app.instantiate_contract(id, a("owner"), &msg, &coins(9, DENOM), "wq2", None);
+    assert!(matches!(r.unwrap_err().downcast::<ContractError>().expect("ContractError"), ContractError::Invalid { .. }));
+}
