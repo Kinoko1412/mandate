@@ -32,7 +32,7 @@ export const EVENTS: EventRec[] = [
       mk('2501010000001', { kyc: 2, bearing_deg: 10 }), mk('2603150000002', { kyc: 2, bearing_deg: 100 }),
       mk('2606200000003', { kyc: 1, bearing_deg: 200, region: 'ng_lagos' }), mk('2609010000004', { kyc: 2, bearing_deg: 300 }),
       mk('2611010000005', { kyc: 1, bearing_deg: 45 })] },
-  { id: 4, title: 'ON-CHAIN run (testnet, code 74): 1 real + 2 TEST ONLY', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60, onchain: true,
+  { id: 4, title: 'ON-CHAIN run, earlier build (testnet, code 74): 1 real + 2 TEST ONLY', geocell: 'wsqq', window: '1h', price: 3000, min_score: 60, onchain: true,
     note: 'Fictional polling-station scenario, real contract run: shop owner DID 2611270190602 plus two borrowed public DIDs (TEST ONLY). Score and payout verified on testnet.',
     commits: [
       mk('2611270190602', { witness: 'me1hxf7...nrglaw7c', kyc: 1, bearing_deg: 10, committed_at: NOW }),

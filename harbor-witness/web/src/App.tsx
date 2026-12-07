@@ -197,12 +197,12 @@ export function App() {
             <div class="card cmp"><h2>Compare with {other} <span class="chip sim">SIMULATED</span></h2>
               {ids.map((id) => { const e = events.find((x) => x.id === id)!; const t = score(e.commits).total; const ok = t >= e.min_score;
                 return <p>Act {id}{id === ev.id ? ' (this act)' : ''} &middot; simulated, {e.commits.length} witness{e.commits.length === 1 ? '' : 'es'} &middot; <b>{t}/{e.min_score}</b>: {ok ? <b class="good">CORROBORATED</b> : <b class="bad">UNCORROBORATED</b>}</p>; })}
-              <p class="fine">On-chain run (testnet, code 74): 1 real + 2 TEST ONLY &rarr; <b>73/60</b>. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a></p>
+              <p class="fine">Earlier build, on-chain run (testnet, code 74): 1 real + 2 TEST ONLY &rarr; <b>73/60</b>. Production build (code 81), 1 real witness: <b>25/60</b>, license refused. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a></p>
               <details><summary>full hash</summary><code class="hash">{ONCHAIN_BUY_TX}</code></details>
             </div>); })()}
           {ev.onchain && (
             <div class="card cmp"><h2>On-chain record <span class="chip chain">on testnet</span></h2>
-              <p class="fine">The recorded testnet run (code 74): 1 real + 2 TEST ONLY witnesses, score 73/60. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a></p>
+              <p class="fine">The recorded testnet run of the earlier build (code 74): 1 real + 2 TEST ONLY witnesses, score 73/60. The production build (code 81) scored 25/60 with 1 real witness. buy_license tx: <a href={TX_URL} target="_blank" rel="noreferrer">{ONCHAIN_BUY_TX.slice(0, 8)}&hellip;</a></p>
               <details><summary>full hash</summary><code class="hash">{ONCHAIN_BUY_TX}</code></details>
             </div>)}
           <div class="card">
