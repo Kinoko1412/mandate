@@ -339,3 +339,21 @@ fn sec_non_regular_target_is_refused() {
     let e = lint_path(Path::new("/dev/null"), &Options::default());
     assert!(e.is_err(), "a character device was accepted as a lint target");
 }
+
+/// A Cargo.toml that is a symlink must not be followed either (a link to /dev/zero would exhaust memory; a link
+/// to an outside manifest changes how the crate is classified).
+#[cfg(unix)]
+#[test]
+fn sec_symlinked_manifest_is_not_followed() {
+    let base = std::env::temp_dir().join(format!("me-lint-sec-manifest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let target = base.join("t");
+    std::fs::create_dir_all(target.join("src")).unwrap();
+    std::fs::copy(root().join("tests/fixtures/me001_bad/src/lib.rs"), target.join("src/lib.rs")).unwrap();
+    let outside = base.join("outside.toml");
+    std::fs::write(&outside, "[package]\nname = \"elsewhere\"\n").unwrap();
+    std::os::unix::fs::symlink(&outside, target.join("Cargo.toml")).unwrap();
+    let r = lint_path(&target, &Options::default()).unwrap();
+    assert!(r.has_rule("ME001"), "outside manifest was read and the crate was skipped: {:?}", r.parse_errors);
+    let _ = std::fs::remove_dir_all(&base);
+}

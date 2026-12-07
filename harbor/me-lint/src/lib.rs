@@ -69,8 +69,8 @@ fn crate_kind(dir: &Path, top: &Path, cache: &mut HashMap<PathBuf, CrateInfo>) -
     if let Some(k) = cache.get(dir) {
         return k.clone();
     }
-    let k = match fs::read_to_string(dir.join("Cargo.toml")) {
-        Ok(t) if t.contains("[package]") => {
+    let k = match read_manifest(&dir.join("Cargo.toml")) {
+        Some(t) if t.contains("[package]") => {
             let rel_dir = dir.strip_prefix(top).unwrap_or(dir).to_string_lossy().to_string();
             let name = t.lines().find_map(|l| l.trim().strip_prefix("name").map(|r| r.trim_start_matches([' ', '=', '"']).trim_end_matches('"').to_string())).unwrap_or_default();
             let testish = is_testish(&name) || is_testish(&rel_dir);
@@ -174,6 +174,14 @@ fn walk(dir: &Path, rs: &mut Vec<PathBuf>, wasm: &mut Vec<PathBuf>, depth: usize
         }
     }
     Ok(())
+}
+
+/// A crate manifest, only when it is a regular file (not a symlink) of sane size.
+fn read_manifest(p: &Path) -> Option<String> {
+    if !fs::symlink_metadata(p).map(|m| m.file_type().is_file()).unwrap_or(false) {
+        return None;
+    }
+    read_capped(p, MAX_FILE_BYTES).ok().flatten().and_then(|b| String::from_utf8(b).ok())
 }
 
 /// Read at most `max` bytes; None when the file is larger (devices and /proc files report a size of 0, so the
